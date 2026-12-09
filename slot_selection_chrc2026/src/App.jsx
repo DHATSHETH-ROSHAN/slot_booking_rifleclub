@@ -1,0 +1,911 @@
+import React, { useState, useEffect } from "react";
+import { db } from "./firebase";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  runTransaction,
+  deleteDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+import {
+  Target,
+  ShieldCheck,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
+  Users,
+  CalendarDays,
+  Clock,
+  Phone,
+  User,
+  Copy,
+  Trash2,
+  X,
+} from "lucide-react";
+
+// ==========================================
+// QUICK CONFIGURATION (Edit anytime)
+// ==========================================
+const TOTAL_SLOTS = 7;
+const LOCK_CATEGORY_TO_OPEN_SIGHT = true; // Change to false later to allow other categories
+const COACH_PIN = "1234";
+
+const BATCH_DAYS = [
+  { id: "tue_thu", label: "Tuesday & Thursday Batch" },
+  { id: "wed_fri", label: "Wednesday & Friday Batch" },
+];
+
+const SESSIONS = [
+  { id: "evening_1", label: "Evening Session 1 (03:30 PM – 04:30 PM)" },
+  { id: "evening_2", label: "Evening Session 2 (04:30 PM – 05:30 PM)" },
+  { id: "evening_3", label: "Evening Session 3 (05:30 PM – 06:30 PM)" },
+  { id: "evening_4", label: "Evening Session 4 (06:30 PM – 07:30 PM)" },
+];
+
+const CATEGORIES = [
+  "Open Sight (Beginner)",
+  "10m Air Rifle (Peep Sight)",
+  "50m Prone / 3P",
+];
+
+export default function App() {
+  const [selectedBatchDays, setSelectedBatchDays] = useState(BATCH_DAYS[0].id);
+  const [selectedSession, setSelectedSession] = useState(SESSIONS[0].id);
+  const [selectedSlot, setSelectedSlot] = useState(null);
+
+  const [allBookings, setAllBookings] = useState([]);
+  const [loadingBookings, setLoadingBookings] = useState(true);
+
+  const [fullName, setFullName] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [rifleNumber, setRifleNumber] = useState("");
+
+  // Popup & Confirmation State
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [modalConfirmed, setModalConfirmed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [confirmedPass, setConfirmedPass] = useState(null);
+
+  // Coach Roster State
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [coachUnlocked, setCoachUnlocked] = useState(false);
+
+  // Real-time listener for all batch bookings
+  useEffect(() => {
+    setLoadingBookings(true);
+    const colRef = collection(db, "batch_bookings");
+    const unsubscribe = onSnapshot(
+      colRef,
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setAllBookings(list);
+        setLoadingBookings(false);
+      },
+      (err) => {
+        console.error("Firestore error:", err);
+        setErrorMsg(
+          "Database connection error. Check your src/firebase.js config and Firestore rules."
+        );
+        setLoadingBookings(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const currentSlotBookings = allBookings.filter(
+    (b) =>
+      b.batchDaysId === selectedBatchDays && b.sessionId === selectedSession
+  );
+
+  const getSlotBooking = (slotNum) =>
+    currentSlotBookings.find((b) => (b.slot || b.lane) === slotNum);
+
+  const handleSlotClick = (slotNum) => {
+    setErrorMsg("");
+    const existing = getSlotBooking(slotNum);
+    if (existing) {
+      setErrorMsg(
+        `Slot Occupied! Slot ${String(slotNum).padStart(
+          2,
+          "0"
+        )} is already booked by ${existing.shooterName}. Please select another available green slot.`
+      );
+      return;
+    }
+    setSelectedSlot(slotNum === selectedSlot ? null : slotNum);
+  };
+
+  // Validate inputs and open the Preview & Confirmation Popup
+  const handleOpenPreviewPopup = (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    const cleanMobile = mobile.replace(/\D/g, "");
+    if (!selectedSlot) {
+      setErrorMsg("Please select an available green slot first.");
+      return;
+    }
+    if (fullName.trim().length < 2) {
+      setErrorMsg("Please enter the shooter's full name.");
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setErrorMsg("Please enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+
+    // Check if mobile already booked ANY batch/session
+    const existingMobileBooking = allBookings.find(
+      (b) => b.mobile === cleanMobile
+    );
+    if (existingMobileBooking) {
+      const bLabel =
+        BATCH_DAYS.find((d) => d.id === existingMobileBooking.batchDaysId)
+          ?.label || existingMobileBooking.batchDaysId;
+      const sLabel =
+        SESSIONS.find((s) => s.id === existingMobileBooking.sessionId)?.label ||
+        existingMobileBooking.sessionId;
+      const bookedNum = existingMobileBooking.slot || existingMobileBooking.lane;
+
+      setErrorMsg(
+        `Duplicate Mobile Number: ${cleanMobile} is already registered in ${bLabel} (${sLabel} • Slot ${String(
+          bookedNum
+        ).padStart(2, "0")}). Only 1 slot per shooter is allowed.`
+      );
+      return;
+    }
+
+    setModalConfirmed(false);
+    setShowConfirmModal(true);
+  };
+
+  // Final DB write triggered only from inside the Preview Popup
+  const handleFinalLockBooking = async () => {
+    if (!modalConfirmed) return;
+
+    setSubmitting(true);
+    setErrorMsg("");
+    const cleanMobile = mobile.replace(/\D/g, "");
+    const activeCategory = LOCK_CATEGORY_TO_OPEN_SIGHT
+      ? CATEGORIES[0]
+      : category;
+
+    const slotDocId = `${selectedBatchDays}_${selectedSession}_S${selectedSlot}`;
+    const mobileLockDocId = `MOBILE_${cleanMobile}`;
+
+    const slotRef = doc(db, "batch_bookings", slotDocId);
+    const mobileRef = doc(db, "batch_mobile_locks", mobileLockDocId);
+
+    try {
+      await runTransaction(db, async (transaction) => {
+        const slotSnap = await transaction.get(slotRef);
+        const mobileSnap = await transaction.get(mobileRef);
+
+        if (slotSnap.exists()) {
+          throw new Error(
+            `This slot is already occupied! Slot ${String(
+              selectedSlot
+            ).padStart(2, "0")} was just taken. Please select another slot.`
+          );
+        }
+
+        if (mobileSnap.exists()) {
+          const prev = mobileSnap.data();
+          const prevSlot = prev.slot || prev.lane;
+          throw new Error(
+            `Mobile number ${cleanMobile} is already registered (${prev.batchDaysLabel} • Slot ${String(
+              prevSlot
+            ).padStart(2, "0")}). Only one slot per shooter is allowed.`
+          );
+        }
+
+        const batchDaysLabel =
+          BATCH_DAYS.find((d) => d.id === selectedBatchDays)?.label ||
+          selectedBatchDays;
+        const sessionLabel =
+          SESSIONS.find((s) => s.id === selectedSession)?.label ||
+          selectedSession;
+
+        const bookingPayload = {
+          batchDaysId: selectedBatchDays,
+          batchDaysLabel,
+          sessionId: selectedSession,
+          sessionLabel,
+          slot: selectedSlot,
+          shooterName: fullName.trim(),
+          mobile: cleanMobile,
+          category: activeCategory,
+          rifleNumber: rifleNumber.trim() || "Club Rifle",
+          createdAt: serverTimestamp(),
+        };
+
+        transaction.set(slotRef, bookingPayload);
+        transaction.set(mobileRef, {
+          batchDaysId: selectedBatchDays,
+          batchDaysLabel,
+          sessionId: selectedSession,
+          slot: selectedSlot,
+          shooterName: fullName.trim(),
+          slotDocId,
+        });
+      });
+
+      const batchDaysLabel =
+        BATCH_DAYS.find((d) => d.id === selectedBatchDays)?.label ||
+        selectedBatchDays;
+      const sessionLabel =
+        SESSIONS.find((s) => s.id === selectedSession)?.label ||
+        selectedSession;
+
+      setConfirmedPass({
+        passId: `CHRC-${selectedBatchDays.toUpperCase()}-S${String(
+          selectedSlot
+        ).padStart(2, "0")}`,
+        batchDaysLabel,
+        sessionLabel,
+        slot: selectedSlot,
+        shooterName: fullName.trim(),
+        mobile: cleanMobile,
+        category: activeCategory,
+        rifleNumber: rifleNumber.trim() || "Club Rifle",
+      });
+
+      setShowConfirmModal(false);
+      setModalConfirmed(false);
+      setSelectedSlot(null);
+      setFullName("");
+      setMobile("");
+      setRifleNumber("");
+    } catch (err) {
+      setShowConfirmModal(false);
+      setModalConfirmed(false);
+      setSelectedSlot(null);
+      setErrorMsg(err.message || "Failed to lock slot. Try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCoachDeleteBooking = async (booking) => {
+    const slotNum = booking.slot || booking.lane;
+    if (
+      !window.confirm(
+        `Release Slot ${slotNum} booked by ${booking.shooterName}?`
+      )
+    )
+      return;
+
+    try {
+      await deleteDoc(doc(db, "batch_bookings", booking.id));
+      await deleteDoc(doc(db, "batch_mobile_locks", `MOBILE_${booking.mobile}`));
+    } catch (err) {
+      alert("Error removing booking: " + err.message);
+    }
+  };
+
+  const handleCoachUnlock = (e) => {
+    e.preventDefault();
+    if (pinInput === COACH_PIN) {
+      setCoachUnlocked(true);
+      setShowPinModal(false);
+      setPinInput("");
+    } else {
+      alert("Incorrect Coach PIN");
+    }
+  };
+
+  const copyPassText = () => {
+    if (!confirmedPass) return;
+    const text = `CHRC PRACTICE BATCH PASS\nID: ${confirmedPass.passId}\nShooter: ${confirmedPass.shooterName}\nMobile: ${confirmedPass.mobile}\nBatch Days: ${confirmedPass.batchDaysLabel}\nTiming: ${confirmedPass.sessionLabel}\nBatch Slot: SLOT ${String(
+      confirmedPass.slot
+    ).padStart(2, "0")} (Any open lane at range)\nCategory: ${confirmedPass.category}`;
+    navigator.clipboard.writeText(text);
+    alert("Batch Pass copied to clipboard!");
+  };
+
+  const availableCount = TOTAL_SLOTS - currentSlotBookings.length;
+  const activeBatchLabel =
+    BATCH_DAYS.find((d) => d.id === selectedBatchDays)?.label || "";
+  const activeSessionLabel =
+    SESSIONS.find((s) => s.id === selectedSession)?.label || "";
+  const displayCategory = LOCK_CATEGORY_TO_OPEN_SIGHT
+    ? CATEGORIES[0]
+    : category;
+
+  return (
+    <div className="min-h-screen bg-[#090d16] text-slate-100 pb-16">
+      {/* Top Bar */}
+      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+              <Target className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                CHRC Shooting Range — Batch Slot Booking
+              </h1>
+              <p className="text-xs text-slate-400">
+                Select an available batch slot • Any open lane can be used at the range
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={() =>
+              coachUnlocked ? setCoachUnlocked(false) : setShowPinModal(true)
+            }
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+          >
+            <Users className="w-4 h-4 text-amber-400" />
+            {coachUnlocked ? "Hide Coach Roster" : "Coach Roster"}
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
+        {/* Weekday Batch & Timing Selector */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-900/70 border border-slate-800 p-4 rounded-2xl">
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              <CalendarDays className="w-3.5 h-3.5 text-emerald-400" /> Practice Days Batch
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {BATCH_DAYS.map((batch) => {
+                const isSelected = selectedBatchDays === batch.id;
+                return (
+                  <button
+                    key={batch.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedBatchDays(batch.id);
+                      setSelectedSlot(null);
+                      setErrorMsg("");
+                    }}
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold transition text-left ${
+                      isSelected
+                        ? "bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm"
+                        : "bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500"
+                    }`}
+                  >
+                    {batch.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              <Clock className="w-3.5 h-3.5 text-emerald-400" /> Batch Timing Session
+            </label>
+            <select
+              value={selectedSession}
+              onChange={(e) => {
+                setSelectedSession(e.target.value);
+                setSelectedSlot(null);
+                setErrorMsg("");
+              }}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+            >
+              {SESSIONS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Error Banner */}
+        {errorMsg && (
+          <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">
+            <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="flex-1">{errorMsg}</div>
+            <button onClick={() => setErrorMsg("")}>
+              <X className="w-4 h-4 text-rose-400" />
+            </button>
+          </div>
+        )}
+
+        {/* Confirmed Digital Pass */}
+        {confirmedPass && (
+          <div className="p-5 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                <div>
+                  <h2 className="font-bold text-emerald-300 text-base">
+                    Batch Slot Permanently Locked!
+                  </h2>
+                  <p className="text-xs text-emerald-200/70">
+                    Pass ID:{" "}
+                    <span className="font-mono-code font-bold">
+                      {confirmedPass.passId}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={copyPassText}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 transition"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy Pass
+                </button>
+                <button
+                  onClick={() => setConfirmedPass(null)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-950/60 p-3.5 rounded-xl border border-emerald-500/20">
+              <div>
+                <span className="text-slate-400 block">Shooter</span>
+                <span className="font-semibold text-white">
+                  {confirmedPass.shooterName}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Mobile</span>
+                <span className="font-mono-code font-semibold text-white">
+                  {confirmedPass.mobile}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Batch Slot</span>
+                <span className="font-mono-code font-bold text-amber-400">
+                  SLOT {String(confirmedPass.slot).padStart(2, "0")}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Assigned Batch</span>
+                <span className="font-semibold text-emerald-300">
+                  {confirmedPass.batchDaysLabel}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Main 2-Column Layout: Slots Available Grid + Registration Form */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Slots Available Map (7 Slots) */}
+          <div className="lg:col-span-7 bg-slate-900/70 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h2 className="font-bold text-white text-base">
+                    Slots Available ({availableCount}/{TOTAL_SLOTS} Open)
+                  </h2>
+                  <p className="text-xs text-emerald-400 font-medium">
+                    {activeBatchLabel} • Shooters can use any open lane on range
+                  </p>
+                </div>
+                <div className="flex items-center gap-4 text-xs">
+                  <span className="flex items-center gap-1.5 text-emerald-400">
+                    <span className="w-3 h-3 rounded bg-emerald-500/20 border border-emerald-500"></span>
+                    Available
+                  </span>
+                  <span className="flex items-center gap-1.5 text-amber-400">
+                    <span className="w-3 h-3 rounded bg-amber-500 border border-amber-300"></span>
+                    Selected
+                  </span>
+                  <span className="flex items-center gap-1.5 text-rose-400">
+                    <span className="w-3 h-3 rounded bg-rose-500/20 border border-rose-500"></span>
+                    Occupied
+                  </span>
+                </div>
+              </div>
+
+              {/* Batch Capacity Indicator */}
+              <div className="mb-6">
+                <div className="h-2 w-4/5 mx-auto rounded-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_20px_rgba(52,211,153,0.5)]"></div>
+                <p className="text-center text-[11px] font-mono-code tracking-[0.2em] text-slate-400 uppercase mt-2">
+                  ▲ Batch Capacity: {TOTAL_SLOTS} Shooters Max (Any Open Lane) ▲
+                </p>
+              </div>
+
+              {/* 7 Slots Grid */}
+              {loadingBookings ? (
+                <div className="py-16 text-center text-sm text-slate-400">
+                  Loading live slot availability...
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                  {Array.from({ length: TOTAL_SLOTS }, (_, idx) => {
+                    const slotNum = idx + 1;
+                    const booked = getSlotBooking(slotNum);
+                    const isSelected = selectedSlot === slotNum;
+
+                    let cardStyle =
+                      "bg-emerald-500/10 border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-500/20 text-emerald-300 cursor-pointer";
+                    if (booked) {
+                      cardStyle =
+                        "bg-rose-500/10 border-rose-500/40 text-rose-300 cursor-not-allowed opacity-85";
+                    } else if (isSelected) {
+                      cardStyle =
+                        "bg-amber-500 border-amber-300 text-slate-950 font-bold shadow-lg shadow-amber-500/20 scale-[1.03] cursor-pointer";
+                    }
+
+                    return (
+                      <button
+                        key={slotNum}
+                        type="button"
+                        onClick={() => handleSlotClick(slotNum)}
+                        className={`p-3.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center min-h-[84px] ${cardStyle}`}
+                      >
+                        <span className="font-mono-code text-sm font-bold">
+                          SLOT {String(slotNum).padStart(2, "0")}
+                        </span>
+                        <span className="text-[11px] mt-1 truncate w-full px-1">
+                          {booked
+                            ? booked.shooterName.split(" ")[0]
+                            : isSelected
+                            ? "SELECTED"
+                            : "AVAILABLE"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+              <span>Flexible Lane Allocation at Range</span>
+              <span>Max {TOTAL_SLOTS} Shooters / Batch</span>
+            </div>
+          </div>
+
+          {/* Right: Shooter Registration Form */}
+          <div className="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
+            <h2 className="font-bold text-white text-base mb-1">
+              Shooter Registration
+            </h2>
+            <p className="text-xs text-slate-400 mb-4">
+              Selected:{" "}
+              <span className="text-emerald-400 font-semibold">
+                {activeBatchLabel}
+              </span>{" "}
+              •{" "}
+              {selectedSlot ? (
+                <span className="font-mono-code font-bold text-amber-400">
+                  SLOT {String(selectedSlot).padStart(2, "0")}
+                </span>
+              ) : (
+                <span className="text-slate-500">Pick an available slot</span>
+              )}
+            </p>
+
+            <form onSubmit={handleOpenPreviewPopup} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Shooter Full Name *
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Mobile Number (1 Slot per Number) *
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                  <input
+                    type="tel"
+                    required
+                    maxLength={10}
+                    placeholder="10-digit mobile number"
+                    value={mobile}
+                    onChange={(e) =>
+                      setMobile(e.target.value.replace(/\D/g, ""))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono-code text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* Shooting Category (Locked to Open Sight when LOCK_CATEGORY_TO_OPEN_SIGHT = true) */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Shooting Event / Category *
+                  </label>
+                  {LOCK_CATEGORY_TO_OPEN_SIGHT && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-amber-400 font-medium">
+                      <Lock className="w-3 h-3" /> Fixed Batch Category
+                    </span>
+                  )}
+                </div>
+
+                {LOCK_CATEGORY_TO_OPEN_SIGHT ? (
+                  <div className="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 flex items-center justify-between cursor-not-allowed">
+                    <span>{CATEGORIES[0]}</span>
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                  </div>
+                ) : (
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Rifle Serial / Club Weapon No. (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Club NX100 #4 or Personal"
+                  value={rifleNumber}
+                  onChange={(e) => setRifleNumber(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!selectedSlot}
+                className="w-full py-3 rounded-xl font-bold text-sm bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 transition flex items-center justify-center gap-2 mt-2"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {selectedSlot
+                  ? `Preview & Confirm Slot ${String(selectedSlot).padStart(
+                      2,
+                      "0"
+                    )}`
+                  : "Select an Available Slot First"}
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Coach Roster View (Unlocked via PIN) */}
+        {coachUnlocked && (
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-white text-base">
+                Coach Roster — {activeBatchLabel} ({currentSlotBookings.length}
+                /{TOTAL_SLOTS} Booked)
+              </h3>
+            </div>
+
+            {currentSlotBookings.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No bookings yet for this batch & session.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      <th className="py-2.5 px-3">Slot</th>
+                      <th className="py-2.5 px-3">Shooter Name</th>
+                      <th className="py-2.5 px-3">Mobile</th>
+                      <th className="py-2.5 px-3">Category</th>
+                      <th className="py-2.5 px-3">Weapon</th>
+                      <th className="py-2.5 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...currentSlotBookings]
+                      .sort(
+                        (a, b) => (a.slot || a.lane) - (b.slot || b.lane)
+                      )
+                      .map((b) => {
+                        const sNum = b.slot || b.lane;
+                        return (
+                          <tr
+                            key={b.id}
+                            className="border-b border-slate-800/60 hover:bg-slate-800/40"
+                          >
+                            <td className="py-2.5 px-3 font-mono-code font-bold text-amber-400">
+                              SLOT {String(sNum).padStart(2, "0")}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-white">
+                              {b.shooterName}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono-code">
+                              {b.mobile}
+                            </td>
+                            <td className="py-2.5 px-3">{b.category}</td>
+                            <td className="py-2.5 px-3 text-slate-400">
+                              {b.rifleNumber}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                onClick={() => handleCoachDeleteBooking(b)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Release
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* SEPARATE PREVIEW & CONFIRMATION POPUP MODAL */}
+      {showConfirmModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5 text-amber-400">
+                <Lock className="w-5 h-5" />
+                <h3 className="text-base font-bold text-white">
+                  Booking Preview & Final Confirmation
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setShowConfirmModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              Review all details carefully before locking your slot:
+            </p>
+
+            {/* Full Preview Card */}
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Shooter Name:</span>
+                <span className="font-bold text-white text-right">
+                  {fullName.trim()}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Mobile Number:</span>
+                <span className="font-mono-code font-semibold text-white">
+                  {mobile}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Category:</span>
+                <span className="font-medium text-slate-200">
+                  {displayCategory}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Weapon / Rifle:</span>
+                <span className="text-slate-200">
+                  {rifleNumber.trim() || "Club Rifle"}
+                </span>
+              </div>
+              <div className="border-t border-slate-800 my-1 pt-2 flex justify-between gap-2">
+                <span className="text-slate-400">Practice Days:</span>
+                <span className="font-semibold text-emerald-400">
+                  {activeBatchLabel}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Batch Timing:</span>
+                <span className="text-white text-right">
+                  {activeSessionLabel}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Batch Slot:</span>
+                <span className="font-mono-code font-bold text-amber-400">
+                  SLOT {String(selectedSlot).padStart(2, "0")} (Any open lane)
+                </span>
+              </div>
+            </div>
+
+            {/* Confirmation Checkbox Controlling the Final Submit Button */}
+            <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={modalConfirmed}
+                onChange={(e) => setModalConfirmed(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-amber-500 shrink-0"
+              />
+              <span className="text-xs text-amber-200 leading-relaxed">
+                I confirm that my details are accurate.{" "}
+                <strong>
+                  Once selected and confirmed, this batch and slot cannot be
+                  changed or transferred
+                </strong>
+                , and only one slot is permitted per shooter.
+              </span>
+            </label>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setShowConfirmModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition"
+              >
+                Edit Details
+              </button>
+              <button
+                type="button"
+                disabled={!modalConfirmed || submitting}
+                onClick={handleFinalLockBooking}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-xs font-bold text-slate-950 transition"
+              >
+                {submitting ? "Locking Slot..." : "Confirm & Lock Permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Coach PIN Modal */}
+      {showPinModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCoachUnlock}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xs w-full p-6 space-y-4"
+          >
+            <h3 className="font-bold text-white text-base">Enter Coach PIN</h3>
+            <input
+              type="password"
+              autoFocus
+              placeholder="Default PIN: 1234"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPinModal(false)}
+                className="flex-1 py-2 rounded-xl bg-slate-800 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+              >
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
