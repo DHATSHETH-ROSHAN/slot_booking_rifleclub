@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { db } from "./firebase";
+import { db, auth } from "./firebase";
 import {
   collection,
   doc,
@@ -8,6 +8,13 @@ import {
   deleteDoc,
   serverTimestamp,
 } from "firebase/firestore";
+import {
+  signInWithEmailAndPassword,
+  onAuthStateChanged,
+  signOut,
+  setPersistence,
+  browserSessionPersistence,
+} from "firebase/auth";
 import {
   Target,
   ShieldCheck,
@@ -23,6 +30,8 @@ import {
   Trash2,
   X,
   ArrowLeft,
+  KeyRound,
+  LogOut,
 } from "lucide-react";
 
 // ==========================================
@@ -30,7 +39,8 @@ import {
 // ==========================================
 const TOTAL_SLOTS = 7;
 const LOCK_CATEGORY_TO_OPEN_SIGHT = true; // Change to false later to allow other categories
-const COACH_PIN = "1234";
+const COACH_MOBILE = "7358484321"; // Your authorized Head Coach mobile number
+const COACH_SESSION_TIMEOUT_MINUTES = 15; // Auto-locks Coach Roster after 15 minutes
 const STORAGE_KEY = "chrc_confirmed_pass_2026";
 
 const BATCH_DAYS = [
@@ -80,10 +90,39 @@ export default function App() {
     }
   });
 
-  // Coach Roster State
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [pinInput, setPinInput] = useState("");
+  // Coach Login Modal State
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [coachMobileInput, setCoachMobileInput] = useState("");
+  const [coachPasswordInput, setCoachPasswordInput] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState("");
   const [coachUnlocked, setCoachUnlocked] = useState(false);
+
+  // Monitor Firebase Auth Session
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (user && user.email === `${COACH_MOBILE}@chrc.admin`) {
+        setCoachUnlocked(true);
+      } else {
+        setCoachUnlocked(false);
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  // Auto-logout Coach Roster after COACH_SESSION_TIMEOUT_MINUTES
+  useEffect(() => {
+    if (!coachUnlocked) return;
+
+    const timeoutMs = COACH_SESSION_TIMEOUT_MINUTES * 60 * 1000;
+    const timer = setTimeout(async () => {
+      await signOut(auth);
+      setCoachUnlocked(false);
+      alert("Coach Roster locked automatically after 15 minutes for security.");
+    }, timeoutMs);
+
+    return () => clearTimeout(timer);
+  }, [coachUnlocked]);
 
   // Real-time listener for all batch bookings
   useEffect(() => {
@@ -134,7 +173,6 @@ export default function App() {
     setSelectedSlot(slotNum === selectedSlot ? null : slotNum);
   };
 
-  // Validate inputs and open the Preview & Confirmation Popup
   const handleOpenPreviewPopup = (e) => {
     e.preventDefault();
     setErrorMsg("");
@@ -153,7 +191,6 @@ export default function App() {
       return;
     }
 
-    // Check if mobile already booked ANY batch/session
     const existingMobileBooking = allBookings.find(
       (b) => b.mobile === cleanMobile
     );
@@ -178,7 +215,6 @@ export default function App() {
     setShowConfirmModal(true);
   };
 
-  // Final DB write triggered only from inside the Preview Popup
   const handleFinalLockBooking = async () => {
     if (!modalConfirmed) return;
 
@@ -288,6 +324,41 @@ export default function App() {
     }
   };
 
+  // Authenticate Coach via Firebase Server-Side Auth with Tab-Close Persistence
+  const handleCoachLogin = async (e) => {
+    e.preventDefault();
+    setLoginError("");
+    const cleanPhone = coachMobileInput.replace(/\D/g, "");
+
+    if (cleanPhone !== COACH_MOBILE) {
+      setLoginError("Unauthorized mobile number.");
+      return;
+    }
+
+    setLoginLoading(true);
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+      await signInWithEmailAndPassword(
+        auth,
+        `${cleanPhone}@chrc.admin`,
+        coachPasswordInput
+      );
+      setCoachUnlocked(true);
+      setShowLoginModal(false);
+      setCoachMobileInput("");
+      setCoachPasswordInput("");
+    } catch (err) {
+      setLoginError("Incorrect password or login failed.");
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleCoachLock = async () => {
+    await signOut(auth);
+    setCoachUnlocked(false);
+  };
+
   const handleCoachDeleteBooking = async (booking) => {
     const slotNum = booking.slot || booking.lane;
     if (
@@ -306,17 +377,6 @@ export default function App() {
       }
     } catch (err) {
       alert("Error removing booking: " + err.message);
-    }
-  };
-
-  const handleCoachUnlock = (e) => {
-    e.preventDefault();
-    if (pinInput === COACH_PIN) {
-      setCoachUnlocked(true);
-      setShowPinModal(false);
-      setPinInput("");
-    } else {
-      alert("Incorrect Coach PIN");
     }
   };
 
@@ -362,20 +422,42 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            onClick={() =>
-              coachUnlocked ? setCoachUnlocked(false) : setShowPinModal(true)
-            }
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
-          >
-            <Users className="w-4 h-4 text-amber-400" />
-            {coachUnlocked ? "Hide Coach Roster" : "Coach Roster"}
-          </button>
+          {coachUnlocked ? (
+            <button
+              onClick={handleCoachLock}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 transition"
+            >
+              <LogOut className="w-4 h-4 text-rose-400" />
+              Lock Coach Roster
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                setLoginError("");
+                setShowLoginModal(true);
+              }}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+            >
+              <Users className="w-4 h-4 text-amber-400" />
+              Coach Roster
+            </button>
+          )}
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
-        {/* DEDICATED CONFIRMATION SCREEN (Replaces booking UI once confirmed) */}
+        {/* Global Error Banner */}
+        {errorMsg && (
+          <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">
+            <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="flex-1">{errorMsg}</div>
+            <button onClick={() => setErrorMsg("")}>
+              <X className="w-4 h-4 text-rose-400" />
+            </button>
+          </div>
+        )}
+
+        {/* DEDICATED CONFIRMATION SCREEN */}
         {confirmedPass ? (
           <div className="max-w-lg mx-auto mt-6 bg-slate-900/90 border border-emerald-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
             <div className="text-center space-y-2">
@@ -505,17 +587,6 @@ export default function App() {
                 </select>
               </div>
             </div>
-
-            {/* Error Banner */}
-            {errorMsg && (
-              <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-sm">
-                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                <div className="flex-1">{errorMsg}</div>
-                <button onClick={() => setErrorMsg("")}>
-                  <X className="w-4 h-4 text-rose-400" />
-                </button>
-              </div>
-            )}
 
             {/* Main 2-Column Layout: Slots Available Grid + Registration Form */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -665,7 +736,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Shooting Category (Locked to Open Sight when LOCK_CATEGORY_TO_OPEN_SIGHT = true) */}
+                  {/* Shooting Category */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="block text-xs font-semibold text-slate-300">
@@ -730,14 +801,19 @@ export default function App() {
           </>
         )}
 
-        {/* Coach Roster View (Unlocked via PIN) */}
+        {/* Coach Roster View (Unlocked ONLY via Firebase Auth) */}
         {coachUnlocked && (
           <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-bold text-white text-base">
-                Coach Roster — {activeBatchLabel} ({currentSlotBookings.length}
-                /{TOTAL_SLOTS} Booked)
-              </h3>
+              <div>
+                <h3 className="font-bold text-white text-base">
+                  Coach Roster — {activeBatchLabel} ({currentSlotBookings.length}
+                  /{TOTAL_SLOTS} Booked)
+                </h3>
+                <p className="text-[11px] text-amber-400/90">
+                  Auto-locks after {COACH_SESSION_TIMEOUT_MINUTES} minutes or when this tab closes
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 <select
                   value={selectedBatchDays}
@@ -850,7 +926,6 @@ export default function App() {
               Review all details carefully before locking your slot:
             </p>
 
-            {/* Full Preview Card */}
             <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
               <div className="flex justify-between gap-2">
                 <span className="text-slate-400">Shooter Name:</span>
@@ -896,7 +971,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Confirmation Checkbox Controlling the Final Submit Button */}
             <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -936,35 +1010,89 @@ export default function App() {
         </div>
       )}
 
-      {/* Coach PIN Modal */}
-      {showPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      {/* HEAD COACH MOBILE + PASSWORD LOGIN MODAL */}
+      {showLoginModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <form
-            onSubmit={handleCoachUnlock}
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xs w-full p-6 space-y-4"
+            onSubmit={handleCoachLogin}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl"
           >
-            <h3 className="font-bold text-white text-base">Enter Coach PIN</h3>
-            <input
-              type="password"
-              autoFocus
-              placeholder="Default PIN: 1234"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
-            />
-            <div className="flex gap-2">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-400">
+                <KeyRound className="w-5 h-5" />
+                <h3 className="font-bold text-white text-base">
+                  Head Coach Login
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowPinModal(false)}
-                className="flex-1 py-2 rounded-xl bg-slate-800 text-xs"
+                onClick={() => setShowLoginModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs">
+                {loginError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Coach Mobile Number
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                  <input
+                    type="tel"
+                    required
+                    autoFocus
+                    maxLength={10}
+                    placeholder="10-digit Coach Mobile"
+                    value={coachMobileInput}
+                    onChange={(e) =>
+                      setCoachMobileInput(e.target.value.replace(/\D/g, ""))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono-code text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter Coach Password"
+                    value={coachPasswordInput}
+                    onChange={(e) => setCoachPasswordInput(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowLoginModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+                disabled={loginLoading}
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
               >
-                Unlock
+                {loginLoading ? "Verifying..." : "Unlock Roster"}
               </button>
             </div>
           </form>
