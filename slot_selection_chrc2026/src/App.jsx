@@ -15,6 +15,7 @@ import {
   setPersistence,
   browserSessionPersistence,
 } from "firebase/auth";
+import { jsPDF } from "jspdf";
 import {
   Target,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
   CalendarDays,
   Clock,
   Phone,
+  Mail,
   User,
   Copy,
   Trash2,
@@ -32,6 +34,8 @@ import {
   ArrowLeft,
   KeyRound,
   LogOut,
+  Download,
+  FileDown,
 } from "lucide-react";
 
 // ==========================================
@@ -39,7 +43,6 @@ import {
 // ==========================================
 const TOTAL_SLOTS = 7;
 const LOCK_CATEGORY_TO_OPEN_SIGHT = true; // Change to false later to allow other categories
-const COACH_MOBILE = "7358484321"; // Your authorized Head Coach mobile number
 const COACH_SESSION_TIMEOUT_MINUTES = 15; // Auto-locks Coach Roster after 15 minutes
 const STORAGE_KEY = "chrc_confirmed_pass_2026";
 
@@ -71,6 +74,7 @@ export default function App() {
 
   const [fullName, setFullName] = useState("");
   const [mobile, setMobile] = useState("");
+  const [email, setEmail] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [rifleNumber, setRifleNumber] = useState("");
 
@@ -98,10 +102,10 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [coachUnlocked, setCoachUnlocked] = useState(false);
 
-  // Monitor Firebase Auth Session
+  // Monitor Firebase Auth Session (no hardcoded number in frontend)
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (user && user.email === `${COACH_MOBILE}@chrc.admin`) {
+      if (user && user.email && user.email.endsWith("@chrc.admin")) {
         setCoachUnlocked(true);
       } else {
         setCoachUnlocked(false);
@@ -178,6 +182,8 @@ export default function App() {
     setErrorMsg("");
 
     const cleanMobile = mobile.replace(/\D/g, "");
+    const cleanEmail = email.trim().toLowerCase();
+
     if (!selectedSlot) {
       setErrorMsg("Please select an available green slot first.");
       return;
@@ -188,6 +194,10 @@ export default function App() {
     }
     if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
       setErrorMsg("Please enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg("Please enter a valid Email ID.");
       return;
     }
 
@@ -221,6 +231,7 @@ export default function App() {
     setSubmitting(true);
     setErrorMsg("");
     const cleanMobile = mobile.replace(/\D/g, "");
+    const cleanEmail = email.trim().toLowerCase();
     const activeCategory = LOCK_CATEGORY_TO_OPEN_SIGHT
       ? CATEGORIES[0]
       : category;
@@ -269,6 +280,7 @@ export default function App() {
           slot: selectedSlot,
           shooterName: fullName.trim(),
           mobile: cleanMobile,
+          email: cleanEmail,
           category: activeCategory,
           rifleNumber: rifleNumber.trim() || "Club Rifle",
           createdAt: serverTimestamp(),
@@ -281,6 +293,7 @@ export default function App() {
           sessionId: selectedSession,
           slot: selectedSlot,
           shooterName: fullName.trim(),
+          email: cleanEmail,
           slotDocId,
         });
       });
@@ -301,6 +314,7 @@ export default function App() {
         slot: selectedSlot,
         shooterName: fullName.trim(),
         mobile: cleanMobile,
+        email: cleanEmail,
         category: activeCategory,
         rifleNumber: rifleNumber.trim() || "Club Rifle",
       };
@@ -313,6 +327,7 @@ export default function App() {
       setSelectedSlot(null);
       setFullName("");
       setMobile("");
+      setEmail("");
       setRifleNumber("");
     } catch (err) {
       setShowConfirmModal(false);
@@ -324,14 +339,136 @@ export default function App() {
     }
   };
 
-  // Authenticate Coach via Firebase Server-Side Auth with Tab-Close Persistence
+  // Generate & Download Formatted PDF Pass
+  const handleDownloadPassPdf = () => {
+    if (!confirmedPass) return;
+
+    const docPdf = new jsPDF({
+      orientation: "portrait",
+      unit: "mm",
+      format: "a5",
+    });
+
+    const pageWidth = docPdf.internal.pageSize.getWidth();
+
+    // Top Header Banner
+    docPdf.setFillColor(15, 23, 42); // Dark Slate
+    docPdf.rect(0, 0, pageWidth, 34, "F");
+
+    // Emerald Accent Strip
+    docPdf.setFillColor(16, 185, 129);
+    docPdf.rect(0, 34, pageWidth, 2.5, "F");
+
+    // Header Title
+    docPdf.setTextColor(255, 255, 255);
+    docPdf.setFont("helvetica", "bold");
+    docPdf.setFontSize(15);
+    docPdf.text("Chennai Rifle Club", pageWidth / 2, 14, { align: "center" });
+
+    docPdf.setFont("helvetica", "normal");
+    docPdf.setFontSize(9.5);
+    docPdf.setTextColor(167, 243, 208);
+    docPdf.text("OFFICIAL PRACTICE BATCH PASS", pageWidth / 2, 22, {
+      align: "center",
+    });
+
+    docPdf.setFontSize(8);
+    docPdf.setTextColor(148, 163, 184);
+    docPdf.text(`Pass ID: ${confirmedPass.passId}`, pageWidth / 2, 29, {
+      align: "center",
+    });
+
+    // Main Card Container
+    docPdf.setDrawColor(203, 213, 225);
+    docPdf.setFillColor(248, 250, 252);
+    docPdf.roundedRect(12, 44, pageWidth - 24, 114, 3, 3, "FD");
+
+    // Highlighted Slot Badge
+    docPdf.setFillColor(236, 253, 245);
+    docPdf.setDrawColor(16, 185, 129);
+    docPdf.roundedRect(18, 50, pageWidth - 36, 16, 2, 2, "FD");
+
+    docPdf.setFont("helvetica", "bold");
+    docPdf.setFontSize(12);
+    docPdf.setTextColor(6, 95, 70);
+    docPdf.text(
+      `RESERVED SLOT: SLOT ${String(confirmedPass.slot).padStart(2, "0")}`,
+      pageWidth / 2,
+      57,
+      { align: "center" }
+    );
+
+    docPdf.setFont("helvetica", "normal");
+    docPdf.setFontSize(8);
+    docPdf.setTextColor(4, 120, 87);
+    docPdf.text("Any open lane can be used at the range", pageWidth / 2, 62.5, {
+      align: "center",
+    });
+
+    // Details Rows
+    const rows = [
+      ["Shooter Name", confirmedPass.shooterName],
+      ["Mobile Number", confirmedPass.mobile],
+      ["Email ID", confirmedPass.email || "-"],
+      ["Practice Days", confirmedPass.batchDaysLabel],
+      ["Session Timing", confirmedPass.sessionLabel],
+      ["Category", confirmedPass.category],
+      ["Weapon / Rifle", confirmedPass.rifleNumber || "Club Rifle"],
+    ];
+
+    let yPos = 76;
+    rows.forEach(([label, value], index) => {
+      docPdf.setFont("helvetica", "bold");
+      docPdf.setFontSize(9);
+      docPdf.setTextColor(100, 116, 139);
+      docPdf.text(label, 18, yPos);
+
+      docPdf.setFont("helvetica", "bold");
+      docPdf.setFontSize(9.5);
+      docPdf.setTextColor(15, 23, 42);
+      const wrappedValue = docPdf.splitTextToSize(String(value), 68);
+      docPdf.text(wrappedValue, pageWidth - 18, yPos, { align: "right" });
+
+      if (index < rows.length - 1) {
+        docPdf.setDrawColor(226, 232, 240);
+        docPdf.line(18, yPos + 4, pageWidth - 18, yPos + 4);
+      }
+      yPos += 11.5;
+    });
+
+    // Footer Instructions
+    docPdf.setFont("helvetica", "italic");
+    docPdf.setFontSize(8);
+    docPdf.setTextColor(71, 85, 105);
+    docPdf.text(
+      "Present this PDF pass at the range entrance prior to your session.",
+      pageWidth / 2,
+      168,
+      { align: "center" }
+    );
+    docPdf.text(
+      "Slot is non-transferable • Max 7 shooters per batch",
+      pageWidth / 2,
+      173,
+      { align: "center" }
+    );
+
+    const safeName = confirmedPass.shooterName
+      .trim()
+      .replace(/[^a-zA-Z0-9]/g, "_");
+    docPdf.save(
+      `CHRC_Pass_${safeName}_S${String(confirmedPass.slot).padStart(2, "0")}.pdf`
+    );
+  };
+
+  // Authenticate Coach via Firebase Server-Side Auth (no hardcoded mobile check)
   const handleCoachLogin = async (e) => {
     e.preventDefault();
     setLoginError("");
     const cleanPhone = coachMobileInput.replace(/\D/g, "");
 
-    if (cleanPhone !== COACH_MOBILE) {
-      setLoginError("Unauthorized mobile number.");
+    if (cleanPhone.length !== 10) {
+      setLoginError("Please enter a valid 10-digit mobile number.");
       return;
     }
 
@@ -348,7 +485,7 @@ export default function App() {
       setCoachMobileInput("");
       setCoachPasswordInput("");
     } catch (err) {
-      setLoginError("Incorrect password or login failed.");
+      setLoginError("Invalid credentials or unauthorized account.");
     } finally {
       setLoginLoading(false);
     }
@@ -380,14 +517,63 @@ export default function App() {
     }
   };
 
-  const handleResetLocalPass = () => {
+  const handleExportCsv = () => {
+    if (allBookings.length === 0) {
+      alert("No bookings available to export.");
+      return;
+    }
+
+    const headers = [
+      "Batch Days",
+      "Session Timing",
+      "Slot",
+      "Shooter Name",
+      "Mobile",
+      "Email",
+      "Category",
+      "Weapon",
+    ];
+
+    const sorted = [...allBookings].sort((a, b) => {
+      if (a.batchDaysId !== b.batchDaysId)
+        return a.batchDaysId.localeCompare(b.batchDaysId);
+      if (a.sessionId !== b.sessionId)
+        return a.sessionId.localeCompare(b.sessionId);
+      return (a.slot || a.lane) - (b.slot || b.lane);
+    });
+
+    const rows = sorted.map((b) => [
+      `"${b.batchDaysLabel || b.batchDaysId}"`,
+      `"${b.sessionLabel || b.sessionId}"`,
+      `"SLOT ${String(b.slot || b.lane).padStart(2, "0")}"`,
+      `"${b.shooterName}"`,
+      `"${b.mobile}"`,
+      `"${b.email || "-"}"`,
+      `"${b.category}"`,
+      `"${b.rifleNumber || "Club Rifle"}"`,
+    ]);
+
+    const csvContent =
+      "data:text/csv;charset=utf-8," +
+      [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", "CHRC_Batch_Roster.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleClosePassAndReturn = () => {
     localStorage.removeItem(STORAGE_KEY);
     setConfirmedPass(null);
   };
 
   const copyPassText = () => {
     if (!confirmedPass) return;
-    const text = `CHRC PRACTICE BATCH PASS\nID: ${confirmedPass.passId}\nShooter: ${confirmedPass.shooterName}\nMobile: ${confirmedPass.mobile}\nBatch Days: ${confirmedPass.batchDaysLabel}\nTiming: ${confirmedPass.sessionLabel}\nBatch Slot: SLOT ${String(
+    const text = `CHRC PRACTICE BATCH PASS\nID: ${confirmedPass.passId}\nShooter: ${confirmedPass.shooterName}\nMobile: ${confirmedPass.mobile}\nEmail: ${confirmedPass.email}\nBatch Days: ${confirmedPass.batchDaysLabel}\nTiming: ${confirmedPass.sessionLabel}\nBatch Slot: SLOT ${String(
       confirmedPass.slot
     ).padStart(2, "0")} (Any open lane at range)\nCategory: ${confirmedPass.category}`;
     navigator.clipboard.writeText(text);
@@ -414,7 +600,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
-                CHRC Shooting Range — Batch Slot Booking
+                Chennai Rifle Club — Batch Slot Booking
               </h1>
               <p className="text-xs text-slate-400">
                 Select an available batch slot • Any open lane can be used at the range
@@ -459,8 +645,18 @@ export default function App() {
 
         {/* DEDICATED CONFIRMATION SCREEN */}
         {confirmedPass ? (
-          <div className="max-w-lg mx-auto mt-6 bg-slate-900/90 border border-emerald-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="text-center space-y-2">
+          <div className="relative max-w-lg mx-auto mt-6 bg-slate-900/90 border border-emerald-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+            {/* Top-Right Close Button */}
+            <button
+              type="button"
+              onClick={handleClosePassAndReturn}
+              title="Close pass and return to slot grid"
+              className="absolute top-4 right-4 p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="text-center space-y-2 pt-1">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
@@ -468,7 +664,7 @@ export default function App() {
                 Batch Slot is Booked for You!
               </h2>
               <p className="text-xs text-slate-400">
-                Your slot is permanently locked. Show this pass at the range.
+                Download your PDF pass below and show it at the range.
               </p>
             </div>
 
@@ -489,6 +685,12 @@ export default function App() {
                 <span className="text-slate-400">Mobile Number</span>
                 <span className="font-mono-code font-semibold text-white">
                   {confirmedPass.mobile}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Email ID</span>
+                <span className="text-slate-200 text-right break-all">
+                  {confirmedPass.email}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -517,20 +719,26 @@ export default function App() {
 
             <div className="space-y-2.5">
               <button
-                onClick={copyPassText}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition"
+                onClick={handleDownloadPassPdf}
+                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/20"
               >
-                <Copy className="w-4 h-4" /> Copy Booking Pass
+                <FileDown className="w-4 h-4" /> Download PDF Pass
               </button>
 
-              {coachUnlocked && (
-                <button
-                  onClick={handleResetLocalPass}
-                  className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Coach View: Return to Slot Grid
-                </button>
-              )}
+              <button
+                onClick={copyPassText}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-2 transition"
+              >
+                <Copy className="w-3.5 h-3.5" /> Copy Booking Pass Text
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClosePassAndReturn}
+                className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Slot Grid
+              </button>
             </div>
           </div>
         ) : (
@@ -736,6 +944,23 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Email ID *
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                      <input
+                        type="email"
+                        required
+                        placeholder="shooter@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+
                   {/* Shooting Category */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
@@ -811,10 +1036,16 @@ export default function App() {
                   /{TOTAL_SLOTS} Booked)
                 </h3>
                 <p className="text-[11px] text-amber-400/90">
-                  Auto-locks after {COACH_SESSION_TIMEOUT_MINUTES} minutes or when this tab closes
+                  Total Registered Across All Batches: {allBookings.length} • Auto-locks in {COACH_SESSION_TIMEOUT_MINUTES} mins
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition"
+                >
+                  <Download className="w-3.5 h-3.5" /> Export All (CSV)
+                </button>
                 <select
                   value={selectedBatchDays}
                   onChange={(e) => setSelectedBatchDays(e.target.value)}
@@ -852,6 +1083,7 @@ export default function App() {
                       <th className="py-2.5 px-3">Slot</th>
                       <th className="py-2.5 px-3">Shooter Name</th>
                       <th className="py-2.5 px-3">Mobile</th>
+                      <th className="py-2.5 px-3">Email ID</th>
                       <th className="py-2.5 px-3">Category</th>
                       <th className="py-2.5 px-3">Weapon</th>
                       <th className="py-2.5 px-3 text-right">Action</th>
@@ -877,6 +1109,9 @@ export default function App() {
                             </td>
                             <td className="py-2.5 px-3 font-mono-code">
                               {b.mobile}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-300">
+                              {b.email || "—"}
                             </td>
                             <td className="py-2.5 px-3">{b.category}</td>
                             <td className="py-2.5 px-3 text-slate-400">
@@ -937,6 +1172,12 @@ export default function App() {
                 <span className="text-slate-400">Mobile Number:</span>
                 <span className="font-mono-code font-semibold text-white">
                   {mobile}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Email ID:</span>
+                <span className="text-slate-200 text-right break-all">
+                  {email.trim().toLowerCase()}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
