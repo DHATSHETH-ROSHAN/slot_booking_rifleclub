@@ -8,6 +8,7 @@ import {
   deleteDoc,
   updateDoc,
   setDoc,
+  addDoc,
   serverTimestamp,
 } from "firebase/firestore";
 import {
@@ -44,11 +45,11 @@ import CoachDashboard from "./pages/CoachDashboard";
 import BookingPage from "./pages/BookingPage";
 import AdminDashboard from "./pages/AdminDashboard";
 
-
 export default function App() {
   const [view, setView] = useState("login");
 
   const [allBookings, setAllBookings] = useState([]);
+  const [allCoaches, setAllCoaches] = useState([]);
   const [allAttendance, setAllAttendance] = useState({});
   const [loadingBookings, setLoadingBookings] = useState(true);
 
@@ -61,23 +62,32 @@ export default function App() {
   const [shooterPassword, setShooterPassword] = useState("");
   const [loggedInShooter, setLoggedInShooter] = useState(null);
   const [coachUnlocked, setCoachUnlocked] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
+  // Monitor Admin & Coach Auth
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (user && user.email && user.email.endsWith("@chrc.admin")) {
+      if (user && user.email && user.email.endsWith("@chrc.superadmin")) {
+        setAdminUnlocked(true);
+        setCoachUnlocked(false);
+        setView("admin_dashboard");
+      } else if (user && user.email && user.email.endsWith("@chrc.admin")) {
         setCoachUnlocked(true);
+        setAdminUnlocked(false);
         setView("coach_dashboard");
       } else {
         setCoachUnlocked(false);
+        setAdminUnlocked(false);
       }
     });
     return () => unsubAuth();
   }, []);
 
+  // Auto-select Date, Batch Day & Nearest Session from internet time (IST)
   const syncAttendanceSchedule = async () => {
     const { dateStr, batchId, sessionId } = await getAutoScheduleFromTime();
     setAttendanceDate(dateStr);
@@ -89,17 +99,20 @@ export default function App() {
     syncAttendanceSchedule();
   }, [coachUnlocked]);
 
+  // Auto-logout Coach / Admin after 15 mins
   useEffect(() => {
-    if (!coachUnlocked) return;
+    if (!coachUnlocked && !adminUnlocked) return;
     const timer = setTimeout(async () => {
       await signOut(auth);
       setCoachUnlocked(false);
+      setAdminUnlocked(false);
       setView("login");
-      alert("Coach session locked automatically after 15 minutes for security.");
+      alert("Session locked automatically after 15 minutes for security.");
     }, COACH_SESSION_TIMEOUT_MINUTES * 60 * 1000);
     return () => clearTimeout(timer);
-  }, [coachUnlocked]);
+  }, [coachUnlocked, adminUnlocked]);
 
+  // Listen to bookings
   useEffect(() => {
     setLoadingBookings(true);
     const unsub = onSnapshot(
@@ -121,6 +134,25 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Listen to coaches (for Admin Dashboard)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      collection(db, "coaches"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) =>
+          list.push({ id: docSnap.id, ...docSnap.data() })
+        );
+        setAllCoaches(list);
+      },
+      (err) => {
+        console.error("Coaches listener error:", err);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Listen to attendance
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "attendance"), (snapshot) => {
       const map = {};
@@ -132,6 +164,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Keep logged-in shooter synced with edits
   useEffect(() => {
     if (!loggedInShooter) return;
     const updated = allBookings.find((b) => b.id === loggedInShooter.id);
@@ -145,6 +178,7 @@ export default function App() {
     )
     .sort((a, b) => (a.slot || a.lane) - (b.slot || b.lane));
 
+  // Unified Login (Admin -> Coach -> Shooter)
   const handleUnifiedLogin = async (e) => {
     e.preventDefault();
     setErrorMsg("");
@@ -161,23 +195,44 @@ export default function App() {
     setAuthLoading(true);
     try {
       if (cleanPhone.length === 10 && !idLower.includes("@")) {
+        await setPersistence(auth, browserSessionPersistence);
+
+        // 1. Try Admin login (@chrc.superadmin)
         try {
-          await setPersistence(auth, browserSessionPersistence);
+          await signInWithEmailAndPassword(
+            auth,
+            `${cleanPhone}@chrc.superadmin`,
+            rawPass
+          );
+          setAdminUnlocked(true);
+          setCoachUnlocked(false);
+          setShooterIdentifier("");
+          setShooterPassword("");
+          setView("admin_dashboard");
+          return;
+        } catch {
+          // Not an admin, try coach next
+        }
+
+        // 2. Try Coach login (@chrc.admin)
+        try {
           await signInWithEmailAndPassword(
             auth,
             `${cleanPhone}@chrc.admin`,
             rawPass
           );
           setCoachUnlocked(true);
+          setAdminUnlocked(false);
           setShooterIdentifier("");
           setShooterPassword("");
           setView("coach_dashboard");
           return;
         } catch {
-          // Fall through to shooter check
+          // Not a coach, fall through to shooter check
         }
       }
 
+      // 3. Check Shooter list
       const found = allBookings.find(
         (b) =>
           (cleanPhone.length === 10 && b.mobile === cleanPhone) ||
@@ -213,14 +268,112 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (coachUnlocked) {
+    if (coachUnlocked || adminUnlocked) {
       await signOut(auth);
       setCoachUnlocked(false);
+      setAdminUnlocked(false);
     }
     setLoggedInShooter(null);
     setErrorMsg("");
     setSuccessMsg("");
     setView("login");
+  };
+
+  // Admin: Add / Remove Coach
+  const handleAddCoach = async (coachForm) => {
+    setErrorMsg("");
+    const cleanMobile = coachForm.mobile.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setErrorMsg("Enter a valid 10-digit mobile number for the coach.");
+      return false;
+    }
+    try {
+      await addDoc(collection(db, "coaches"), {
+        name: coachForm.name.trim(),
+        mobile: cleanMobile,
+        email: coachForm.email.trim().toLowerCase(),
+        designation: coachForm.designation.trim() || "Rifle Shooting Coach",
+        createdAt: serverTimestamp(),
+      });
+      setSuccessMsg(`Added coach ${coachForm.name.trim()}.`);
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return true;
+    } catch (err) {
+      setErrorMsg("Failed to add coach: " + err.message);
+      return false;
+    }
+  };
+
+  const handleDeleteCoach = async (coach) => {
+    setErrorMsg("");
+    try {
+      await deleteDoc(doc(db, "coaches", coach.id));
+      setSuccessMsg(`Removed coach ${coach.name}.`);
+      setTimeout(() => setSuccessMsg(""), 3000);
+    } catch (err) {
+      setErrorMsg("Failed to remove coach: " + err.message);
+    }
+  };
+
+  // Admin: Add Shooter directly
+  const handleAddShooter = async (form) => {
+    setErrorMsg("");
+    const cleanMobile = form.mobile.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setErrorMsg("Enter a valid 10-digit mobile number.");
+      return false;
+    }
+
+    const slotNum = Number(form.slot);
+    const slotDocId = `${form.batchDaysId}_${form.sessionId}_S${slotNum}`;
+    const slotRef = doc(db, "batch_bookings", slotDocId);
+    const mobileRef = doc(db, "batch_mobile_locks", `MOBILE_${cleanMobile}`);
+
+    const batchDaysLabel =
+      BATCH_DAYS.find((d) => d.id === form.batchDaysId)?.label ||
+      form.batchDaysId;
+    const sessionLabel =
+      SESSIONS.find((s) => s.id === form.sessionId)?.label || form.sessionId;
+
+    const bookingPayload = {
+      batchDaysId: form.batchDaysId,
+      batchDaysLabel,
+      sessionId: form.sessionId,
+      sessionLabel,
+      slot: slotNum,
+      shooterName: form.shooterName.trim(),
+      mobile: cleanMobile,
+      email: form.email.trim().toLowerCase(),
+      category: form.category || CATEGORIES[0],
+      rifleNumber: form.rifleNumber.trim() || "Club Rifle",
+      createdAt: serverTimestamp(),
+    };
+
+    try {
+      await runTransaction(db, async (tx) => {
+        if ((await tx.get(slotRef)).exists())
+          throw new Error(`Slot 0${slotNum} is already booked in that session!`);
+        if ((await tx.get(mobileRef)).exists())
+          throw new Error("Mobile number is already registered.");
+        tx.set(slotRef, bookingPayload);
+        tx.set(mobileRef, {
+          batchDaysId: form.batchDaysId,
+          batchDaysLabel,
+          sessionId: form.sessionId,
+          slot: slotNum,
+          shooterName: form.shooterName.trim(),
+          email: form.email.trim().toLowerCase(),
+          slotDocId,
+        });
+      });
+
+      setSuccessMsg(`Added shooter ${form.shooterName.trim()}.`);
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return true;
+    } catch (err) {
+      setErrorMsg(err.message || "Failed to add shooter.");
+      return false;
+    }
   };
 
   // Shooter: Save Date of Birth & Membership ID
@@ -260,6 +413,7 @@ export default function App() {
     }
   };
 
+  // Mark / Undo Holiday
   const handleMarkSessionHoliday = async (bookingsInSession, markAsHoliday) => {
     setErrorMsg("");
     try {
@@ -291,6 +445,7 @@ export default function App() {
     }
   };
 
+  // Save entire session's draft attendance in one batch write
   const handleSaveBatchAttendance = async (bookingsInSession, draftMap) => {
     setErrorMsg("");
     try {
@@ -376,7 +531,7 @@ export default function App() {
     try {
       await deleteDoc(doc(db, "batch_bookings", booking.id));
       await deleteDoc(doc(db, "batch_mobile_locks", `MOBILE_${booking.mobile}`));
-      setSuccessMsg(`Released Slot ${slotNum}.`);
+      setSuccessMsg(`Removed ${booking.shooterName} from Slot ${slotNum}.`);
       setTimeout(() => setSuccessMsg(""), 3000);
     } catch (err) {
       setErrorMsg("Error removing booking: " + err.message);
@@ -387,12 +542,13 @@ export default function App() {
     fullName,
     mobile,
     email,
+    category,
     rifleNumber,
   }) => {
     setErrorMsg("");
     const activeCategory = LOCK_CATEGORY_TO_OPEN_SIGHT
       ? CATEGORIES[0]
-      : CATEGORIES[0];
+      : category || CATEGORIES[0];
     const slotDocId = `${selectedBatchDays}_${selectedSession}_S${selectedSlot}`;
     const slotRef = doc(db, "batch_bookings", slotDocId);
     const mobileRef = doc(db, "batch_mobile_locks", `MOBILE_${mobile}`);
@@ -616,7 +772,9 @@ export default function App() {
                 <ArrowLeft className="w-3.5 h-3.5" /> Back to Login
               </button>
             )}
-            {(view === "shooter_dashboard" || view === "coach_dashboard") && (
+            {(view === "shooter_dashboard" ||
+              view === "coach_dashboard" ||
+              view === "admin_dashboard") && (
               <button
                 onClick={handleLogout}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 transition"
@@ -689,6 +847,18 @@ export default function App() {
             onSaveEditShooter={handleSaveEditShooter}
             onDeleteBooking={handleCoachDeleteBooking}
             onExportCsv={handleExportCsv}
+          />
+        )}
+
+        {view === "admin_dashboard" && adminUnlocked && (
+          <AdminDashboard
+            allBookings={allBookings}
+            allCoaches={allCoaches}
+            onAddCoach={handleAddCoach}
+            onDeleteCoach={handleDeleteCoach}
+            onAddShooter={handleAddShooter}
+            onDeleteBooking={handleCoachDeleteBooking}
+            onDownloadPassPdf={handleDownloadPassPdf}
           />
         )}
 

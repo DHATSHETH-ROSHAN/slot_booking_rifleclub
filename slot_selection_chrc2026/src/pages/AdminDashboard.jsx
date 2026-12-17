@@ -8,6 +8,7 @@ import {
   X,
   FileDown,
   AlertTriangle,
+  Search,
 } from "lucide-react";
 import { BATCH_DAYS, SESSIONS, CATEGORIES } from "../constants";
 
@@ -31,6 +32,35 @@ export default function AdminDashboard({
     email: "",
     designation: "Rifle Shooting Coach",
   });
+
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredBookings = allBookings.filter((b) => {
+    if (!q) return true;
+    const slotText = `slot ${String(b.slot || b.lane).padStart(2, "0")}`;
+    return (
+      (b.shooterName || "").toLowerCase().includes(q) ||
+      (b.mobile || "").toLowerCase().includes(q) ||
+      (b.email || "").toLowerCase().includes(q) ||
+      (b.batchDaysLabel || "").toLowerCase().includes(q) ||
+      (b.category || "").toLowerCase().includes(q) ||
+      (b.rifleNumber || "").toLowerCase().includes(q) ||
+      slotText.includes(q)
+    );
+  });
+
+  const filteredCoaches = allCoaches.filter((c) => {
+    if (!q) return true;
+    return (
+      (c.name || "").toLowerCase().includes(q) ||
+      (c.mobile || "").toLowerCase().includes(q) ||
+      (c.email || "").toLowerCase().includes(q) ||
+      (c.designation || "").toLowerCase().includes(q)
+    );
+  });
+
 
   // Add Shooter Modal
   const [showAddShooter, setShowAddShooter] = useState(false);
@@ -161,12 +191,52 @@ export default function AdminDashboard({
         </div>
       </div>
 
+      {/* Search Bar */}
+      <div className="relative">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={
+            adminTab === "shooters"
+              ? "Search shooters by name, mobile, email, batch, category, or slot..."
+              : "Search coaches by name, mobile, email, or designation..."
+          }
+          className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+            aria-label="Clear search"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* SHOOTERS LIST */}
       {/* SHOOTERS LIST */}
       {adminTab === "shooters" && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <h3 className="font-bold text-white text-base">All Registered Shooters</h3>
-          {allBookings.length === 0 ? (
-            <p className="text-xs text-slate-400">No shooters registered yet.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-white text-base">
+              All Registered Shooters
+            </h3>
+            {searchQuery && (
+              <span className="text-xs text-slate-400">
+                Showing {filteredBookings.length} of {allBookings.length}
+              </span>
+            )}
+          </div>
+          {filteredBookings.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              {searchQuery
+                ? `No shooters match "${searchQuery}".`
+                : "No shooters registered yet."}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -181,7 +251,7 @@ export default function AdminDashboard({
                   </tr>
                 </thead>
                 <tbody>
-                  {allBookings.map((b) => (
+                  {filteredBookings.map((b) => (
                     <tr
                       key={b.id}
                       className="border-b border-slate-800/60 hover:bg-slate-800/40"
@@ -227,10 +297,21 @@ export default function AdminDashboard({
       {/* COACHES LIST */}
       {adminTab === "coaches" && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <h3 className="font-bold text-white text-base">All Registered Coaches</h3>
-          {allCoaches.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-white text-base">
+              All Registered Coaches
+            </h3>
+            {searchQuery && (
+              <span className="text-xs text-slate-400">
+                Showing {filteredCoaches.length} of {allCoaches.length}
+              </span>
+            )}
+          </div>
+          {filteredCoaches.length === 0 ? (
             <p className="text-xs text-slate-400">
-              No coaches added yet. Click &quot;Add Coach&quot; above to add one.
+              {searchQuery
+                ? `No coaches match "${searchQuery}".`
+                : 'No coaches added yet. Click "Add Coach" above to add one.'}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -245,7 +326,7 @@ export default function AdminDashboard({
                   </tr>
                 </thead>
                 <tbody>
-                  {allCoaches.map((c) => (
+                  {filteredCoaches.map((c) => (
                     <tr
                       key={c.id}
                       className="border-b border-slate-800/60 hover:bg-slate-800/40"
