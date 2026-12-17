@@ -42,6 +42,8 @@ import LoginPage from "./pages/LoginPage";
 import ShooterDashboard from "./pages/ShooterDashboard";
 import CoachDashboard from "./pages/CoachDashboard";
 import BookingPage from "./pages/BookingPage";
+import AdminDashboard from "./pages/AdminDashboard";
+
 
 export default function App() {
   const [view, setView] = useState("login");
@@ -371,12 +373,6 @@ export default function App() {
 
   const handleCoachDeleteBooking = async (booking) => {
     const slotNum = booking.slot || booking.lane;
-    if (
-      !window.confirm(
-        `Release Slot ${slotNum} booked by ${booking.shooterName}?`
-      )
-    )
-      return;
     try {
       await deleteDoc(doc(db, "batch_bookings", booking.id));
       await deleteDoc(doc(db, "batch_mobile_locks", `MOBILE_${booking.mobile}`));

@@ -43,6 +43,26 @@ export default function CoachDashboard({
     rifleNumber: "",
   });
 
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeCountdown, setRemoveCountdown] = useState(5);
+
+  useEffect(() => {
+    if (!removeTarget) return;
+    setRemoveCountdown(5);
+    const timer = setInterval(() => {
+      setRemoveCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [removeTarget]);
+
+
+
   // Draft attendance state (saved to Firestore only when confirmed)
   const [draftAttendance, setDraftAttendance] = useState({});
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -145,7 +165,7 @@ export default function CoachDashboard({
                 : "bg-slate-800 text-slate-300 hover:bg-slate-700"
             }`}
           >
-            <Users className="w-4 h-4" /> Roster & Edit
+            <Users className="w-4 h-4" /> Shooters & Edit
           </button>
           <button
             onClick={handleSwitchToAttendance}
@@ -242,10 +262,10 @@ export default function CoachDashboard({
                           <Edit3 className="w-3.5 h-3.5" /> Edit
                         </button>
                         <button
-                          onClick={() => onDeleteBooking(b)}
+                          onClick={() => setRemoveTarget(b)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
                         >
-                          <Trash2 className="w-3.5 h-3.5" /> Release
+                          <Trash2 className="w-3.5 h-3.5" /> Remove
                         </button>
                       </td>
                     </tr>
@@ -447,6 +467,51 @@ export default function CoachDashboard({
                 className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
               >
                 {savingAttendance ? "Saving..." : "Confirm & Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5-SECOND REMOVE CONFIRMATION MODAL */}
+      {removeTarget && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-rose-500/40 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <h3 className="font-bold text-white text-base border-b border-slate-800 pb-3">
+              Confirm Remove Shooter
+            </h3>
+            <p className="text-xs text-slate-300">
+              Are you sure you want to remove{" "}
+              <strong className="text-white">
+                {removeTarget.shooterName}
+              </strong>{" "}
+              from Slot{" "}
+              {String(removeTarget.slot || removeTarget.lane).padStart(2, "0")}?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removeCountdown > 0}
+                onClick={async () => {
+                  await onDeleteBooking(removeTarget);
+                  setRemoveTarget(null);
+                }}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition ${
+                  removeCountdown > 0
+                    ? "bg-rose-500/30 text-rose-200 cursor-not-allowed"
+                    : "bg-rose-600 hover:bg-rose-500 text-white"
+                }`}
+              >
+                {removeCountdown > 0
+                  ? `Confirm after ${removeCountdown} sec..`
+                  : "Confirm Remove"}
               </button>
             </div>
           </div>

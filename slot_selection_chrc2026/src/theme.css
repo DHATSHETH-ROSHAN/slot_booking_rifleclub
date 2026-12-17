@@ -1,0 +1,34 @@
+/* =========================================================
+   CHENNAI RIFLE CLUB — CENTRAL COLOR THEME
+   Change any hex value below to re-theme the entire portal.
+   ========================================================= */
+
+:root {
+  /* --- Backgrounds & Surfaces --- */
+  --bg-page: #090d16;            /* Main app background */
+  --bg-header: #0f172a;          /* Top navigation bar */
+  --bg-card: #0f172a;            /* Dashboard cards & modals */
+  --bg-input: #020617;           /* Form inputs, selects, date pickers */
+  --border-subtle: #1e293b;      /* Card & divider borders */
+
+  /* --- Text Colors --- */
+  --text-main: #f8fafc;          /* Headings & primary text */
+  --text-muted: #94a3b8;         /* Labels & subtitles */
+  --text-inverse: #020617;       /* Text on bright/primary buttons */
+
+  /* --- Brand & Action Colors --- */
+  --primary: #10b981;            /* Main buttons, active highlights */
+  --primary-hover: #34d399;      /* Hover state for primary buttons */
+  --accent: #f59e0b;             /* Secondary highlights, slots, Coach tab */
+  --accent-hover: #fbbf24;
+
+  /* --- Attendance & Status Colors --- */
+  --status-present: #059669;     /* Present tile & button */
+  --status-present-text: #ffffff;
+  --status-absent: #e11d48;      /* Absent tile & error alerts */
+  --status-absent-text: #ffffff;
+  --status-holiday: #f59e0b;     /* Holiday tile & button */
+  --status-holiday-text: #020617;
+  --status-none: #1e293b;        /* No Session / future day tile */
+  --status-none-text: #94a3b8;
+}
