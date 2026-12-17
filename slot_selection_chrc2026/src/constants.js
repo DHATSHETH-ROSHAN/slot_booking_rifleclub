@@ -1,5 +1,5 @@
 export const TOTAL_SLOTS = 7;
-export const LOCK_CATEGORY_TO_OPEN_SIGHT = true;
+export const LOCK_CATEGORY_TO_OPEN_SIGHT = false;
 export const COACH_SESSION_TIMEOUT_MINUTES = 15;
 
 export const BATCH_DAYS = [
@@ -15,9 +15,9 @@ export const SESSIONS = [
 ];
 
 export const CATEGORIES = [
-  "Open Sight (Beginner)",
-  "10m Air Rifle (Peep Sight)",
-  "50m Prone / 3P",
+  "Open Sight Rifle",
+  "Rifle (Peep Sight)",
+  "Pistol",
 ];
 
 // Helper: First 4 letters of shooter's name (ignores spaces, lowercase)

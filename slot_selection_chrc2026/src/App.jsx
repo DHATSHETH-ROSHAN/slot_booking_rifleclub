@@ -44,32 +44,26 @@ import CoachDashboard from "./pages/CoachDashboard";
 import BookingPage from "./pages/BookingPage";
 
 export default function App() {
-  // Active page: "login" | "booking" | "shooter_dashboard" | "coach_dashboard"
   const [view, setView] = useState("login");
 
-  // Firestore data
   const [allBookings, setAllBookings] = useState([]);
   const [allAttendance, setAllAttendance] = useState({});
   const [loadingBookings, setLoadingBookings] = useState(true);
 
-  // Filters
   const [selectedBatchDays, setSelectedBatchDays] = useState(BATCH_DAYS[0].id);
   const [selectedSession, setSelectedSession] = useState(SESSIONS[0].id);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [attendanceDate, setAttendanceDate] = useState(getTodayStr());
 
-  // Auth / Login state
   const [shooterIdentifier, setShooterIdentifier] = useState("");
   const [shooterPassword, setShooterPassword] = useState("");
   const [loggedInShooter, setLoggedInShooter] = useState(null);
   const [coachUnlocked, setCoachUnlocked] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
-  // Alerts
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
-  // Monitor Coach Auth
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (user && user.email && user.email.endsWith("@chrc.admin")) {
@@ -82,7 +76,6 @@ export default function App() {
     return () => unsubAuth();
   }, []);
 
-  // Auto-select Date, Batch Day & Nearest Session from internet time (IST)
   const syncAttendanceSchedule = async () => {
     const { dateStr, batchId, sessionId } = await getAutoScheduleFromTime();
     setAttendanceDate(dateStr);
@@ -94,7 +87,6 @@ export default function App() {
     syncAttendanceSchedule();
   }, [coachUnlocked]);
 
-  // Auto-logout Coach after 15 mins
   useEffect(() => {
     if (!coachUnlocked) return;
     const timer = setTimeout(async () => {
@@ -106,7 +98,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [coachUnlocked]);
 
-  // Listen to bookings
   useEffect(() => {
     setLoadingBookings(true);
     const unsub = onSnapshot(
@@ -128,7 +119,6 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Listen to attendance
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "attendance"), (snapshot) => {
       const map = {};
@@ -140,7 +130,6 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Keep logged-in shooter synced with edits
   useEffect(() => {
     if (!loggedInShooter) return;
     const updated = allBookings.find((b) => b.id === loggedInShooter.id);
@@ -154,7 +143,6 @@ export default function App() {
     )
     .sort((a, b) => (a.slot || a.lane) - (b.slot || b.lane));
 
-  // Unified Login (Coach OR Shooter)
   const handleUnifiedLogin = async (e) => {
     e.preventDefault();
     setErrorMsg("");
@@ -170,7 +158,6 @@ export default function App() {
 
     setAuthLoading(true);
     try {
-      // 1. If input is a 10-digit mobile number, try Coach Firebase Auth first
       if (cleanPhone.length === 10 && !idLower.includes("@")) {
         try {
           await setPersistence(auth, browserSessionPersistence);
@@ -189,7 +176,6 @@ export default function App() {
         }
       }
 
-      // 2. Check Shooter list (Mobile Number or Email ID)
       const found = allBookings.find(
         (b) =>
           (cleanPhone.length === 10 && b.mobile === cleanPhone) ||
@@ -201,9 +187,16 @@ export default function App() {
         return;
       }
 
-      if (rawPass.toLowerCase() !== getShooterPassword(found.shooterName)) {
+      // Use customPassword if shooter already set one; otherwise first 4 letters of name
+      const expectedPass = found.customPassword
+        ? found.customPassword
+        : getShooterPassword(found.shooterName);
+
+      if (rawPass.toLowerCase() !== expectedPass.toLowerCase()) {
         setErrorMsg(
-          "Incorrect password. Shooters: use the first 4 letters of your registered name."
+          found.customPassword
+            ? "Incorrect password. Please enter your updated password."
+            : "Incorrect password. Shooters: use the first 4 letters of your registered name."
         );
         return;
       }
@@ -228,7 +221,43 @@ export default function App() {
     setView("login");
   };
 
-  // Mark / Undo Holiday for the entire selected session (no merge so deleted keys clear)
+  // Shooter: Save Date of Birth & Membership ID
+  const handleShooterUpdateProfile = async (bookingId, dob, membershipId) => {
+    setErrorMsg("");
+    try {
+      await updateDoc(doc(db, "batch_bookings", bookingId), {
+        dob: dob.trim(),
+        membershipId: membershipId.trim(),
+      });
+      setSuccessMsg("Profile updated! Now please set your new password.");
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return true;
+    } catch (err) {
+      setErrorMsg("Failed to update profile: " + err.message);
+      return false;
+    }
+  };
+
+  // Shooter: Save New Custom Password
+  const handleShooterChangePassword = async (bookingId, newPassword) => {
+    setErrorMsg("");
+    if (newPassword.trim().length < 4) {
+      setErrorMsg("Password must be at least 4 characters long.");
+      return false;
+    }
+    try {
+      await updateDoc(doc(db, "batch_bookings", bookingId), {
+        customPassword: newPassword.trim(),
+      });
+      setSuccessMsg("Password updated! Use it next time you log in.");
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return true;
+    } catch (err) {
+      setErrorMsg("Failed to update password: " + err.message);
+      return false;
+    }
+  };
+
   const handleMarkSessionHoliday = async (bookingsInSession, markAsHoliday) => {
     setErrorMsg("");
     try {
@@ -260,7 +289,6 @@ export default function App() {
     }
   };
 
-  // Save entire session's draft attendance in one batch write
   const handleSaveBatchAttendance = async (bookingsInSession, draftMap) => {
     setErrorMsg("");
     try {
@@ -290,7 +318,6 @@ export default function App() {
     }
   };
 
-  // Compute shooter attendance stats (excluding holidays from totalCount)
   const getShooterAttendanceHistory = (bookingId) => {
     const entries = Object.entries(allAttendance)
       .filter(([, records]) => records[bookingId])
@@ -301,7 +328,6 @@ export default function App() {
     return { entries, presentCount, totalCount };
   };
 
-  // Coach Edit / Delete
   const handleSaveEditShooter = async (booking, form) => {
     setErrorMsg("");
     const cleanMobile = form.mobile.replace(/\D/g, "");
@@ -361,7 +387,6 @@ export default function App() {
     }
   };
 
-  // New Booking Submission
   const handleConfirmBooking = async ({
     fullName,
     mobile,
@@ -429,7 +454,6 @@ export default function App() {
     }
   };
 
-  // PDF Pass Export
   const handleDownloadPassPdf = (shooter) => {
     if (!shooter) return;
     const docPdf = new jsPDF({
@@ -517,7 +541,6 @@ export default function App() {
     );
   };
 
-  // CSV Export
   const handleExportCsv = () => {
     if (allBookings.length === 0) return alert("No bookings to export.");
     const headers = [
@@ -649,6 +672,8 @@ export default function App() {
             shooter={loggedInShooter}
             attendanceStats={getShooterAttendanceHistory(loggedInShooter.id)}
             onDownloadPassPdf={handleDownloadPassPdf}
+            onUpdateProfile={handleShooterUpdateProfile}
+            onChangePassword={handleShooterChangePassword}
           />
         )}
 

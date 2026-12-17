@@ -5,35 +5,81 @@ import {
   ClipboardCheck,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  UserCheck,
+  X,
 } from "lucide-react";
 
 export default function ShooterDashboard({
   shooter,
   attendanceStats,
   onDownloadPassPdf,
+  onUpdateProfile,
+  onChangePassword,
 }) {
-  // Month state for the calendar grid (defaults to current month)
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
 
+  // Popup triggers: only show on first login when fields are missing
+  const needsProfile = !shooter.dob || !shooter.membershipId;
+  const needsPassword = !needsProfile && !shooter.customPassword;
+
+  const [dobInput, setDobInput] = useState(shooter.dob || "");
+  const [membershipInput, setMembershipInput] = useState(
+    shooter.membershipId || ""
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [showManualPasswordModal, setShowManualPasswordModal] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!dobInput || !membershipInput.trim()) return;
+    setSavingProfile(true);
+    await onUpdateProfile(shooter.id, dobInput, membershipInput);
+    setSavingProfile(false);
+  };
+
+  const handleSavePassword = async (e) => {
+    e.preventDefault();
+    setPasswordError("");
+    if (newPassword.trim().length < 4) {
+      setPasswordError("Password must be at least 4 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("Passwords do not match.");
+      return;
+    }
+    setSavingPassword(true);
+    const ok = await onChangePassword(shooter.id, newPassword);
+    setSavingPassword(false);
+    if (ok) {
+      setNewPassword("");
+      setConfirmPassword("");
+      setShowManualPasswordModal(false);
+    }
+  };
+
   const year = viewDate.getFullYear();
-  const month = viewDate.getMonth(); // 0-indexed (0 = Jan, 11 = Dec)
+  const month = viewDate.getMonth();
 
   const monthLabel = viewDate.toLocaleString("en-US", {
     month: "long",
     year: "numeric",
   });
 
-  // Determine which weekdays belong to this shooter's batch
-  // JavaScript getDay(): 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
   const batchWeekdays = useMemo(() => {
     if (shooter.batchDaysId === "wed_fri") return [3, 5];
-    return [2, 4]; // default tue_thu
+    return [2, 4];
   }, [shooter.batchDaysId]);
 
-  // Map attendance entries by YYYY-MM-DD for quick lookup
   const statusByDate = useMemo(() => {
     const map = {};
     (attendanceStats?.entries || []).forEach((e) => {
@@ -42,7 +88,6 @@ export default function ShooterDashboard({
     return map;
   }, [attendanceStats]);
 
-  // Today's date string in IST (YYYY-MM-DD)
   const todayStr = useMemo(() => {
     return new Date().toLocaleString("en-CA", {
       timeZone: "Asia/Kolkata",
@@ -52,13 +97,11 @@ export default function ShooterDashboard({
     });
   }, []);
 
-  // Build calendar cells for the selected month
   const { cells, counts } = useMemo(() => {
     const firstDayOfWeek = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
     const list = [];
-    // Leading empty slots to align day 1 under the right weekday column
     for (let i = 0; i < firstDayOfWeek; i++) {
       list.push({ empty: true, key: `empty-${i}` });
     }
@@ -76,7 +119,7 @@ export default function ShooterDashboard({
       const isBatchDay = batchWeekdays.includes(dow);
       const recorded = statusByDate[dateStr];
 
-      let status = "no_session"; // gray
+      let status = "no_session";
       let label = isBatchDay ? "Upcoming Session" : "No Session";
 
       if (recorded === "present") {
@@ -92,12 +135,10 @@ export default function ShooterDashboard({
         label = "Absent";
         absent++;
       } else if (isBatchDay && dateStr <= todayStr) {
-        // Past/today batch day with no Present mark -> automatically Absent
         status = "absent";
         label = "Absent";
         absent++;
       } else {
-        // Non-batch day or future batch day -> gray
         status = "no_session";
         noSession++;
       }
@@ -118,14 +159,6 @@ export default function ShooterDashboard({
       counts: { present, absent, holiday, noSession },
     };
   }, [year, month, batchWeekdays, statusByDate, todayStr]);
-
-  const handlePrevMonth = () => {
-    setViewDate(new Date(year, month - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setViewDate(new Date(year, month + 1, 1));
-  };
 
   const getTileStyle = (status) => {
     switch (status) {
@@ -171,6 +204,18 @@ export default function ShooterDashboard({
             <span className="text-slate-200">{shooter.email || "—"}</span>
           </div>
           <div className="flex justify-between">
+            <span className="text-slate-400">Date of Birth</span>
+            <span className="font-mono-code text-slate-200">
+              {shooter.dob || "Not set"}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400">Membership ID</span>
+            <span className="font-mono-code text-slate-200">
+              {shooter.membershipId || "Not set"}
+            </span>
+          </div>
+          <div className="flex justify-between">
             <span className="text-slate-400">Category</span>
             <span className="text-slate-200">{shooter.category}</span>
           </div>
@@ -182,17 +227,27 @@ export default function ShooterDashboard({
           </div>
         </div>
 
-        <button
-          onClick={() => onDownloadPassPdf(shooter)}
-          className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
-        >
-          <FileDown className="w-4 h-4" /> Download PDF Pass
-        </button>
+        <div className="space-y-2">
+          <button
+            onClick={() => onDownloadPassPdf(shooter)}
+            className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
+          >
+            <FileDown className="w-4 h-4" /> Download PDF Pass
+          </button>
+          <button
+            onClick={() => {
+              setPasswordError("");
+              setShowManualPasswordModal(true);
+            }}
+            className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-2 transition"
+          >
+            <Lock className="w-3.5 h-3.5" /> Change Password
+          </button>
+        </div>
       </div>
 
       {/* Right: Visual Monthly Attendance Grid */}
       <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-6 space-y-5">
-        {/* Header + Month Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
@@ -200,14 +255,17 @@ export default function ShooterDashboard({
               Attendance
             </h2>
             <p className="text-xs text-slate-400">
-              Batch days: <span className="text-slate-200 font-medium">{shooter.batchDaysLabel}</span>
+              Batch days:{" "}
+              <span className="text-slate-200 font-medium">
+                {shooter.batchDaysLabel}
+              </span>
             </p>
           </div>
 
           <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-2 py-1">
             <button
               type="button"
-              onClick={handlePrevMonth}
+              onClick={() => setViewDate(new Date(year, month - 1, 1))}
               className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition"
               aria-label="Previous month"
             >
@@ -218,7 +276,7 @@ export default function ShooterDashboard({
             </span>
             <button
               type="button"
-              onClick={handleNextMonth}
+              onClick={() => setViewDate(new Date(year, month + 1, 1))}
               className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition"
               aria-label="Next month"
             >
@@ -227,7 +285,6 @@ export default function ShooterDashboard({
           </div>
         </div>
 
-        {/* Weekday Header Row */}
         <div className="grid grid-cols-7 gap-2 text-center">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
             <div
@@ -239,7 +296,6 @@ export default function ShooterDashboard({
           ))}
         </div>
 
-        {/* Square Date Tiles */}
         <div className="grid grid-cols-7 gap-2">
           {cells.map((cell) => {
             if (cell.empty) {
@@ -252,7 +308,11 @@ export default function ShooterDashboard({
                 title={`${cell.dateStr} — ${cell.label}`}
                 className={`aspect-square rounded-xl border flex flex-col items-center justify-center font-mono-code font-bold text-xs sm:text-sm select-none transition hover:scale-105 ${getTileStyle(
                   cell.status
-                )} ${cell.isToday ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900" : ""}`}
+                )} ${
+                  cell.isToday
+                    ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900"
+                    : ""
+                }`}
               >
                 <span>{cell.day}</span>
               </div>
@@ -260,7 +320,6 @@ export default function ShooterDashboard({
           })}
         </div>
 
-        {/* Summary Color Badges (matching your sample layout) */}
         <div className="pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="rounded-xl bg-emerald-600/90 border border-emerald-400/50 py-2.5 px-3 text-center text-xs font-bold text-white">
             Present: {counts.present}
@@ -276,6 +335,133 @@ export default function ShooterDashboard({
           </div>
         </div>
       </div>
+
+      {/* STEP 1 MODAL: Prompt for Date of Birth & Membership ID */}
+      {needsProfile && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveProfile}
+            className="bg-slate-900 border border-emerald-500/40 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center gap-2.5 text-emerald-400 border-b border-slate-800 pb-3">
+              <UserCheck className="w-5 h-5" />
+              <h3 className="font-bold text-white text-base">
+                Complete Your Profile
+              </h3>
+            </div>
+            <p className="text-xs text-slate-300">
+              Please update your Date of Birth and Club Membership ID to
+              continue.
+            </p>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Date of Birth *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={dobInput}
+                  onChange={(e) => setDobInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Membership ID *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Enter your Membership ID"
+                  value={membershipInput}
+                  onChange={(e) => setMembershipInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition"
+            >
+              {savingProfile ? "Saving..." : "Save Details & Continue"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* STEP 2 MODAL: Prompt to Set / Change Password */}
+      {(needsPassword || showManualPasswordModal) && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSavePassword}
+            className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-400">
+                <Lock className="w-5 h-5" />
+                <h3 className="font-bold text-white text-base">
+                  {needsPassword ? "Set Your New Password" : "Change Password"}
+                </h3>
+              </div>
+              {!needsPassword && (
+                <button
+                  type="button"
+                  onClick={() => setShowManualPasswordModal(false)}
+                >
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-300">
+              {needsPassword
+                ? "Your profile is updated! Please set a new personal password for future logins."
+                : "Enter a new password (at least 4 characters)."}
+            </p>
+            {passwordError && (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs">
+                {passwordError}
+              </div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  New Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter new password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Confirm New Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingPassword}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+            >
+              {savingPassword ? "Saving..." : "Save New Password"}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

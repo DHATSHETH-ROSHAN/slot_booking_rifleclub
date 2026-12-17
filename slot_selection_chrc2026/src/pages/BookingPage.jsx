@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import { CalendarDays, Clock } from "lucide-react";
-import { TOTAL_SLOTS, BATCH_DAYS, SESSIONS } from "../constants";
+import {
+  TOTAL_SLOTS,
+  BATCH_DAYS,
+  SESSIONS,
+  CATEGORIES,
+} from "../constants";
 
 export default function BookingPage({
   selectedBatchDays,
@@ -18,6 +23,7 @@ export default function BookingPage({
   const [fullName, setFullName] = useState("");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
+  const [category, setCategory] = useState(CATEGORIES[0]);
   const [rifleNumber, setRifleNumber] = useState("");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [modalConfirmed, setModalConfirmed] = useState(false);
@@ -75,6 +81,7 @@ export default function BookingPage({
       fullName: fullName.trim(),
       mobile: mobile.replace(/\D/g, ""),
       email: email.trim().toLowerCase(),
+      category,
       rifleNumber: rifleNumber.trim() || "Club Rifle",
     });
     setSubmitting(false);
@@ -83,6 +90,7 @@ export default function BookingPage({
       setFullName("");
       setMobile("");
       setEmail("");
+      setCategory(CATEGORIES[0]);
       setRifleNumber("");
     }
   };
@@ -215,9 +223,25 @@ export default function BookingPage({
               onChange={(e) => setEmail(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
             />
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                Category *
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
             <input
               type="text"
-              placeholder="Rifle Serial / Club Weapon No. (Optional)"
+              placeholder="Rifle / Pistol Serial or Club Weapon No. (Optional)"
               value={rifleNumber}
               onChange={(e) => setRifleNumber(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
@@ -254,6 +278,9 @@ export default function BookingPage({
               </div>
               <div>
                 <strong>Email:</strong> {email}
+              </div>
+              <div>
+                <strong>Category:</strong> {category}
               </div>
               <div>
                 <strong>Batch:</strong> {activeBatchLabel}
