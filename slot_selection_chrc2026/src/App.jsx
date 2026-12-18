@@ -9,7 +9,6 @@ import {
   deleteDoc,
   updateDoc,
   setDoc,
-  addDoc,
   serverTimestamp,
 } from "firebase/firestore";
 import {
@@ -73,27 +72,27 @@ export default function App() {
   const [successMsg, setSuccessMsg] = useState("");
 
   // Monitor Admin & Coach Auth
-useEffect(() => {
-  const unsubAuth = onAuthStateChanged(auth, (user) => {
-    if (user && user.email && user.email.endsWith("@chrc.superadmin")) {
-      setAdminUnlocked(true);
-      setCoachUnlocked(false);
-      setView("admin_dashboard");
-    } else if (
-      user &&
-      user.email &&
-      (user.email.endsWith("@chrc.coach") || user.email.endsWith("@chrc.admin"))
-    ) {
-      setCoachUnlocked(true);
-      setAdminUnlocked(false);
-      setView("coach_dashboard");
-    } else {
-      setCoachUnlocked(false);
-      setAdminUnlocked(false);
-    }
-  });
-  return () => unsubAuth();
-}, []);
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (user && user.email && user.email.endsWith("@chrc.superadmin")) {
+        setAdminUnlocked(true);
+        setCoachUnlocked(false);
+        setView("admin_dashboard");
+      } else if (
+        user &&
+        user.email &&
+        (user.email.endsWith("@chrc.coach") || user.email.endsWith("@chrc.admin"))
+      ) {
+        setCoachUnlocked(true);
+        setAdminUnlocked(false);
+        setView("coach_dashboard");
+      } else {
+        setCoachUnlocked(false);
+        setAdminUnlocked(false);
+      }
+    });
+    return () => unsubAuth();
+  }, []);
 
   // Auto-select Date, Batch Day & Nearest Session from internet time (IST)
   const syncAttendanceSchedule = async () => {
@@ -142,7 +141,7 @@ useEffect(() => {
     return () => unsub();
   }, []);
 
-  // Listen to coaches (for Admin Dashboard)
+  // Listen to coaches (for Admin & Coach Dashboards)
   useEffect(() => {
     const unsub = onSnapshot(
       collection(db, "coaches"),
@@ -186,6 +185,15 @@ useEffect(() => {
     )
     .sort((a, b) => (a.slot || a.lane) - (b.slot || b.lane));
 
+  const currentCoachMobile = auth.currentUser?.email
+    ? auth.currentUser.email.split("@")[0]
+    : null;
+  const currentCoach = currentCoachMobile
+    ? allCoaches.find(
+        (c) => c.id === currentCoachMobile || c.mobile === currentCoachMobile
+      ) || null
+    : null;
+
   // Unified Login (Admin -> Coach -> Shooter)
   const handleUnifiedLogin = async (e) => {
     e.preventDefault();
@@ -203,74 +211,61 @@ useEffect(() => {
     setAuthLoading(true);
     try {
       if (cleanPhone.length === 10 && !idLower.includes("@")) {
-     await setPersistence(auth, browserSessionPersistence);
+        await setPersistence(auth, browserSessionPersistence);
 
-     // 1. Try Admin login (@chrc.superadmin)
-     try {
-       await signInWithEmailAndPassword(auth, `${cleanPhone}@chrc.superadmin`, rawPass);
-       setAdminUnlocked(true);
-       setCoachUnlocked(false);
-       setShooterIdentifier("");
-       setShooterPassword("");
-       setView("admin_dashboard");
-       return;
-     } catch {}
+        // 1. Try Admin login (@chrc.superadmin)
+        try {
+          await signInWithEmailAndPassword(
+            auth,
+            `${cleanPhone}@chrc.superadmin`,
+            rawPass
+          );
+          setAdminUnlocked(true);
+          setCoachUnlocked(false);
+          setShooterIdentifier("");
+          setShooterPassword("");
+          setView("admin_dashboard");
+          return;
+        } catch {}
 
-     // 2. Try new Coach login (@chrc.coach) — exact password OR first-4-letters default
-     const coachAttempts = [rawPass];
-     if (rawPass.length === 4) {
-       coachAttempts.push(`${rawPass.toLowerCase()}12`);
-     }
-     for (const attempt of coachAttempts) {
-       try {
-         await signInWithEmailAndPassword(auth, `${cleanPhone}@chrc.coach`, attempt);
-         setCoachUnlocked(true);
-         setAdminUnlocked(false);
-         setShooterIdentifier("");
-         setShooterPassword("");
-         setView("coach_dashboard");
-         return;
-       } catch {}
-     }
+        // 2. Try new Coach login (@chrc.coach) — exact password OR first-4-letters default
+        const coachAttempts = [rawPass];
+        if (rawPass.length === 4) {
+          coachAttempts.push(`${rawPass.toLowerCase()}12`);
+        }
+        for (const attempt of coachAttempts) {
+          try {
+            await signInWithEmailAndPassword(
+              auth,
+              `${cleanPhone}@chrc.coach`,
+              attempt
+            );
+            setCoachUnlocked(true);
+            setAdminUnlocked(false);
+            setShooterIdentifier("");
+            setShooterPassword("");
+            setView("coach_dashboard");
+            return;
+          } catch {}
+        }
 
-     // 3. Try legacy Coach login (@chrc.admin)
-     try {
-       await signInWithEmailAndPassword(auth, `${cleanPhone}@chrc.admin`, rawPass);
-       setCoachUnlocked(true);
-       setAdminUnlocked(false);
-       setShooterIdentifier("");
-       setShooterPassword("");
-       setView("coach_dashboard");
-       return;
-     } catch {}
-   }
+        // 3. Try legacy Coach login (@chrc.admin)
+        try {
+          await signInWithEmailAndPassword(
+            auth,
+            `${cleanPhone}@chrc.admin`,
+            rawPass
+          );
+          setCoachUnlocked(true);
+          setAdminUnlocked(false);
+          setShooterIdentifier("");
+          setShooterPassword("");
+          setView("coach_dashboard");
+          return;
+        } catch {}
+      }
 
-   const handleCoachChangePassword = async (newPassword) => {
-  setErrorMsg("");
-  if (newPassword.trim().length < 6) {
-    setErrorMsg("Coach password must be at least 6 characters long.");
-    return false;
-  }
-  try {
-    const currentUser = auth.currentUser;
-    if (!currentUser) throw new Error("Not signed in.");
-    await updatePassword(currentUser, newPassword.trim());
-
-    const mobileKey = currentUser.email.split("@")[0];
-    await updateDoc(doc(db, "coaches", mobileKey), {
-      passwordChanged: true,
-    });
-
-    setSuccessMsg("Password updated successfully! Use it next time you log in.");
-    setTimeout(() => setSuccessMsg(""), 3000);
-    return true;
-  } catch (err) {
-    setErrorMsg("Failed to update password: " + err.message);
-    return false;
-  }
-};
-
-      // 3. Check Shooter list
+      // 4. Check Shooter list
       const found = allBookings.find(
         (b) =>
           (cleanPhone.length === 10 && b.mobile === cleanPhone) ||
@@ -317,54 +312,118 @@ useEffect(() => {
     setView("login");
   };
 
-  // Admin: Add / Remove Coach
-const handleAddCoach = async (coachForm) => {
-  setErrorMsg("");
-  const cleanMobile = coachForm.mobile.replace(/\D/g, "");
-  if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
-    setErrorMsg("Enter a valid 10-digit mobile number for the coach.");
-    return false;
-  }
-
-  const defaultFour = getShooterPassword(coachForm.name);
-  const initialAuthPass = `${defaultFour}12`; // 6 chars to satisfy Firebase Auth minimum
-  const coachAuthEmail = `${cleanMobile}@chrc.coach`;
-
-  try {
-    // Create Firebase Auth user on a secondary app so Admin stays logged in
-    const secondaryApp = initializeApp(auth.app.options, "SecondaryCoachCreator");
-    const secondaryAuth = getAuth(secondaryApp);
+// Coach: Update own password (Firebase Auth + Firestore flag)
+  const handleCoachChangePassword = async (newPassword) => {
+    setErrorMsg("");
+    const trimmed = newPassword.trim();
+    if (trimmed.length < 6) {
+      return { ok: false, error: "Password must be at least 6 characters long." };
+    }
     try {
-      await createUserWithEmailAndPassword(secondaryAuth, coachAuthEmail, initialAuthPass);
-    } catch (authErr) {
-      if (authErr.code !== "auth/email-already-in-use") {
-        throw authErr;
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        return { ok: false, error: "Session expired. Please log out and log in again." };
       }
-    } finally {
-      await signOut(secondaryAuth);
+
+      await updatePassword(currentUser, trimmed);
+
+      const mobileKey = currentUser.email.split("@")[0];
+      await setDoc(
+        doc(db, "coaches", mobileKey),
+        { passwordChanged: true },
+        { merge: true }
+      );
+
+      setSuccessMsg("Password updated successfully! Use it next time you log in.");
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return { ok: true };
+    } catch (err) {
+      console.error("Coach password update error:", err);
+      if (err.code === "auth/requires-recent-login") {
+        return {
+          ok: false,
+          error: "For security, please log out, log back in, and try changing your password again.",
+        };
+      }
+      return { ok: false, error: err.message || "Failed to update password." };
+    }
+  };
+
+  // Coach: Update own profile & certifications
+  const handleCoachUpdateProfile = async (coachId, profileData) => {
+    setErrorMsg("");
+    try {
+      await updateDoc(doc(db, "coaches", coachId), {
+        name: profileData.name.trim(),
+        email: (profileData.email || "").trim().toLowerCase(),
+        designation: (profileData.designation || "Rifle Shooting Coach").trim(),
+        dob: (profileData.dob || "").trim(),
+        certifications: profileData.certifications || [],
+      });
+      setSuccessMsg("Your coach profile has been updated.");
+      setTimeout(() => setSuccessMsg(""), 3000);
+      return true;
+    } catch (err) {
+      setErrorMsg("Failed to update coach profile: " + err.message);
+      return false;
+    }
+  };
+
+  // Admin: Add / Remove Coach
+  const handleAddCoach = async (coachForm) => {
+    setErrorMsg("");
+    const cleanMobile = coachForm.mobile.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
+      setErrorMsg("Enter a valid 10-digit mobile number for the coach.");
+      return false;
     }
 
-    // Save coach record to Firestore
-    await setDoc(doc(db, "coaches", cleanMobile), {
-      name: coachForm.name.trim(),
-      mobile: cleanMobile,
-      email: coachForm.email.trim().toLowerCase(),
-      authEmail: coachAuthEmail,
-      designation: coachForm.designation.trim() || "Rifle Shooting Coach",
-      passwordChanged: false,
-      createdAt: serverTimestamp(),
-    });
+    const defaultFour = getShooterPassword(coachForm.name);
+    const initialAuthPass = `${defaultFour}12`; // 6 chars to satisfy Firebase Auth minimum
+    const coachAuthEmail = `${cleanMobile}@chrc.coach`;
 
-    setSuccessMsg(
-      `Coach added! Login ID: ${cleanMobile} (${coachAuthEmail}), initial password: "${defaultFour}".`
-    );
-    setTimeout(() => setSuccessMsg(""), 5000);
-    return true;
-  } catch (err) {
-    setErrorMsg("Failed to add coach: " + err.message);
-    return false;
-  }
-};
+    try {
+      // Create Firebase Auth user on a secondary app so Admin stays logged in
+      const secondaryApp = initializeApp(
+        auth.app.options,
+        "SecondaryCoachCreator"
+      );
+      const secondaryAuth = getAuth(secondaryApp);
+      try {
+        await createUserWithEmailAndPassword(
+          secondaryAuth,
+          coachAuthEmail,
+          initialAuthPass
+        );
+      } catch (authErr) {
+        if (authErr.code !== "auth/email-already-in-use") {
+          throw authErr;
+        }
+      } finally {
+        await signOut(secondaryAuth);
+      }
+
+      // Save coach record to Firestore
+      await setDoc(doc(db, "coaches", cleanMobile), {
+        name: coachForm.name.trim(),
+        mobile: cleanMobile,
+        email: coachForm.email.trim().toLowerCase(),
+        authEmail: coachAuthEmail,
+        designation: coachForm.designation.trim() || "Rifle Shooting Coach",
+        passwordChanged: false,
+        createdAt: serverTimestamp(),
+      });
+
+      setSuccessMsg(
+        `Coach added! Login ID: ${cleanMobile} (${coachAuthEmail}), initial password: "${defaultFour}".`
+      );
+      setTimeout(() => setSuccessMsg(""), 5000);
+      return true;
+    } catch (err) {
+      setErrorMsg("Failed to add coach: " + err.message);
+      return false;
+    }
+  };
 
   const handleDeleteCoach = async (coach) => {
     setErrorMsg("");
@@ -895,6 +954,9 @@ const handleAddCoach = async (coachForm) => {
 
         {view === "coach_dashboard" && coachUnlocked && (
           <CoachDashboard
+            currentCoach={currentCoach}
+            onUpdateCoachProfile={handleCoachUpdateProfile}
+            onChangeCoachPassword={handleCoachChangePassword}
             selectedBatchDays={selectedBatchDays}
             setSelectedBatchDays={setSelectedBatchDays}
             selectedSession={selectedSession}

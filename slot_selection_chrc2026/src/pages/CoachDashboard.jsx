@@ -9,6 +9,12 @@ import {
   X,
   CalendarOff,
   Save,
+  UserCheck,
+  Award,
+  Plus,
+  Lock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import {
   TOTAL_SLOTS,
@@ -32,8 +38,11 @@ export default function CoachDashboard({
   onSaveEditShooter,
   onDeleteBooking,
   onExportCsv,
+  currentCoach,
+  onUpdateCoachProfile,
+  onChangeCoachPassword,
 }) {
-  const [coachTab, setCoachTab] = useState("roster"); // "roster" | "attendance"
+  const [coachTab, setCoachTab] = useState("roster"); // "roster" | "attendance" | "profile"
   const [editingBooking, setEditingBooking] = useState(null);
   const [editForm, setEditForm] = useState({
     shooterName: "",
@@ -60,8 +69,6 @@ export default function CoachDashboard({
     }, 1000);
     return () => clearInterval(timer);
   }, [removeTarget]);
-
-
 
   // Draft attendance state (saved to Firestore only when confirmed)
   const [draftAttendance, setDraftAttendance] = useState({});
@@ -90,7 +97,13 @@ export default function CoachDashboard({
     });
     setDraftAttendance(initialDraft);
     setHasUnsavedChanges(false);
-  }, [attendanceDate, selectedBatchDays, selectedSession, allAttendance, currentSlotBookings.length]);
+  }, [
+    attendanceDate,
+    selectedBatchDays,
+    selectedSession,
+    allAttendance,
+    currentSlotBookings.length,
+  ]);
 
   const handleTogglePresentDraft = (bookingId) => {
     setDraftAttendance((prev) => ({
@@ -152,11 +165,112 @@ export default function CoachDashboard({
   ).length;
   const draftAbsentCount = currentSlotBookings.length - draftPresentCount;
 
+  // Coach Profile, Certifications & Password Setup
+  const needsCoachProfile = Boolean(currentCoach && !currentCoach.dob);
+  const needsCoachPassword = Boolean(
+    currentCoach && !needsCoachProfile && !currentCoach.passwordChanged
+  );
+
+  const [coachForm, setCoachForm] = useState({
+    name: "",
+    email: "",
+    designation: "",
+    dob: "",
+    certifications: [],
+  });
+  const [newCert, setNewCert] = useState({ title: "", issuer: "", year: "" });
+  const [savingCoachProfile, setSavingCoachProfile] = useState(false);
+
+  const [showCoachPassModal, setShowCoachPassModal] = useState(false);
+  const [coachNewPass, setCoachNewPass] = useState("");
+  const [coachConfirmPass, setCoachConfirmPass] = useState("");
+  const [coachPassError, setCoachPassError] = useState("");
+  const [savingCoachPass, setSavingCoachPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+
+  useEffect(() => {
+    if (!currentCoach) return;
+    setCoachForm({
+      name: currentCoach.name || "",
+      email: currentCoach.email || "",
+      designation: currentCoach.designation || "Rifle Shooting Coach",
+      dob: currentCoach.dob || "",
+      certifications: Array.isArray(currentCoach.certifications)
+        ? currentCoach.certifications
+        : [],
+    });
+  }, [currentCoach]);
+
+  const handleAddCertification = () => {
+    if (!newCert.title.trim()) return;
+    setCoachForm((prev) => ({
+      ...prev,
+      certifications: [
+        ...prev.certifications,
+        {
+          id: Date.now().toString(),
+          title: newCert.title.trim(),
+          issuer: newCert.issuer.trim(),
+          year: newCert.year.trim(),
+        },
+      ],
+    }));
+    setNewCert({ title: "", issuer: "", year: "" });
+  };
+
+  const handleRemoveCertification = (id) => {
+    setCoachForm((prev) => ({
+      ...prev,
+      certifications: prev.certifications.filter((c) => c.id !== id),
+    }));
+  };
+
+  const handleSaveCoachProfile = async (e) => {
+    e.preventDefault();
+    if (!currentCoach) return;
+    setSavingCoachProfile(true);
+    try {
+      await onUpdateCoachProfile(currentCoach.id, coachForm);
+    } finally {
+      setSavingCoachProfile(false);
+    }
+  };
+
+  const handleSaveCoachPassword = async (e) => {
+    e.preventDefault();
+    setCoachPassError("");
+    if (coachNewPass.trim().length < 6) {
+      setCoachPassError("Password must be at least 6 characters.");
+      return;
+    }
+    if (coachNewPass !== coachConfirmPass) {
+      setCoachPassError("Passwords do not match.");
+      return;
+    }
+    setSavingCoachPass(true);
+    try {
+      const res = await onChangeCoachPassword(coachNewPass);
+      // Support both boolean (true/false) and object ({ ok, error }) return values
+      if (res === true || res?.ok) {
+        setCoachNewPass("");
+        setCoachConfirmPass("");
+        setShowCoachPassModal(false);
+      } else {
+        setCoachPassError(res?.error || "Failed to update password.");
+      }
+    } catch (err) {
+      setCoachPassError(err.message || "Something went wrong.");
+    } finally {
+      setSavingCoachPass(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Coach Top Controls */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setCoachTab("roster")}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
@@ -176,6 +290,16 @@ export default function CoachDashboard({
             }`}
           >
             <ClipboardCheck className="w-4 h-4" /> Mark Attendance
+          </button>
+          <button
+            onClick={() => setCoachTab("profile")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+              coachTab === "profile"
+                ? "bg-sky-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <Award className="w-4 h-4" /> My Profile & Certs
           </button>
         </div>
 
@@ -409,6 +533,176 @@ export default function CoachDashboard({
         </div>
       )}
 
+      {/* TAB C: Coach Profile & Certifications */}
+      {coachTab === "profile" && currentCoach && (
+        <form
+          onSubmit={handleSaveCoachProfile}
+          className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+            <div>
+              <h3 className="font-bold text-white text-base">
+                My Coach Profile & Certifications
+              </h3>
+              <p className="text-xs text-slate-400">
+                Mobile:{" "}
+                <span className="font-mono-code text-white">
+                  {currentCoach.mobile}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCoachPassError("");
+                setShowCoachPassModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold"
+            >
+              <Lock className="w-3.5 h-3.5" /> Change Password
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-slate-400 mb-1">Full Name</label>
+              <input
+                type="text"
+                required
+                value={coachForm.name}
+                onChange={(e) =>
+                  setCoachForm({ ...coachForm, name: e.target.value })
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Email ID</label>
+              <input
+                type="email"
+                value={coachForm.email}
+                onChange={(e) =>
+                  setCoachForm({ ...coachForm, email: e.target.value })
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Designation</label>
+              <input
+                type="text"
+                value={coachForm.designation}
+                onChange={(e) =>
+                  setCoachForm({ ...coachForm, designation: e.target.value })
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Date of Birth</label>
+              <input
+                type="date"
+                required
+                value={coachForm.dob}
+                onChange={(e) =>
+                  setCoachForm({ ...coachForm, dob: e.target.value })
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+              />
+            </div>
+          </div>
+
+          {/* Certifications Section */}
+          <div className="pt-3 border-t border-slate-800 space-y-3">
+            <h4 className="font-bold text-white text-sm flex items-center gap-2">
+              <Award className="w-4 h-4 text-sky-400" /> Certifications
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                placeholder="Certificate Name (e.g. SAI NSNIS Shooting)"
+                value={newCert.title}
+                onChange={(e) =>
+                  setNewCert({ ...newCert, title: e.target.value })
+                }
+                className="sm:col-span-5 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Issued By (e.g. SAI / ISSF / NPTEL)"
+                value={newCert.issuer}
+                onChange={(e) =>
+                  setNewCert({ ...newCert, issuer: e.target.value })
+                }
+                className="sm:col-span-4 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                placeholder="Year"
+                value={newCert.year}
+                onChange={(e) =>
+                  setNewCert({ ...newCert, year: e.target.value })
+                }
+                className="sm:col-span-2 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={handleAddCertification}
+                className="sm:col-span-1 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center justify-center"
+                title="Add Certification"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            {coachForm.certifications.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No certifications added yet. Add one above and click Save
+                Profile.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {coachForm.certifications.map((cert) => (
+                  <div
+                    key={cert.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-white">{cert.title}</div>
+                      <div className="text-slate-400">
+                        {cert.issuer || "Issuer not specified"}
+                        {cert.year ? ` • ${cert.year}` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCertification(cert.id)}
+                      className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={savingCoachProfile}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+            >
+              <Save className="w-4 h-4" />
+              {savingCoachProfile
+                ? "Saving..."
+                : "Save Profile & Certifications"}
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* SAVE ATTENDANCE CONFIRMATION MODAL */}
       {showSaveConfirm && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -621,6 +915,135 @@ export default function CoachDashboard({
                 Save Changes
               </button>
             </div>
+          </form>
+        </div>
+      )}
+
+      {/* FIRST LOGIN STEP 1: Coach DOB Popup */}
+      {needsCoachProfile && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveCoachProfile}
+            className="bg-slate-900 border border-sky-500/40 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center gap-2 text-sky-400 border-b border-slate-800 pb-3">
+              <UserCheck className="w-5 h-5" />
+              <h3 className="font-bold text-white text-base">
+                Complete Your Coach Profile
+              </h3>
+            </div>
+            <p className="text-xs text-slate-300">
+              Please add your Date of Birth to finish setting up your profile.
+            </p>
+            <input
+              type="date"
+              required
+              value={coachForm.dob}
+              onChange={(e) =>
+                setCoachForm({ ...coachForm, dob: e.target.value })
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+            />
+            <button
+              type="submit"
+              disabled={savingCoachProfile}
+              className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs"
+            >
+              {savingCoachProfile ? "Saving..." : "Save & Continue"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* FIRST LOGIN STEP 2 / MANUAL: Coach Set New Password */}
+      {(needsCoachPassword || showCoachPassModal) && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveCoachPassword}
+            className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-400">
+                <Lock className="w-5 h-5" />
+                <h3 className="font-bold text-white text-base">
+                  {needsCoachPassword
+                    ? "Set Your New Password"
+                    : "Change Password"}
+                </h3>
+              </div>
+              {!needsCoachPassword && (
+                <button
+                  type="button"
+                  onClick={() => setShowCoachPassModal(false)}
+                >
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-300">
+              Enter a new password (minimum 6 characters) for future logins.
+            </p>
+            {coachPassError && (
+              <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs">
+                {coachPassError}
+              </div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div className="relative">
+                <input
+                  type={showNewPass ? "text" : "password"}
+                  required
+                  placeholder="New Password (min 6 chars)"
+                  value={coachNewPass}
+                  onChange={(e) => setCoachNewPass(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPass((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label={showNewPass ? "Hide password" : "Show password"}
+                >
+                  {showNewPass ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+
+              <div className="relative">
+                <input
+                  type={showConfirmPass ? "text" : "password"}
+                  required
+                  placeholder="Confirm New Password"
+                  value={coachConfirmPass}
+                  onChange={(e) => setCoachConfirmPass(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPass((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label={
+                    showConfirmPass ? "Hide confirm password" : "Show confirm password"
+                  }
+                >
+                  {showConfirmPass ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingCoachPass}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+            >
+              {savingCoachPass ? "Saving..." : "Save New Password"}
+            </button>
           </form>
         </div>
       )}
